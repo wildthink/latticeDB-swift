@@ -9,11 +9,16 @@ import LatticeBridge
 ///
 /// When `transaction` is `nil` a read-only transaction is opened for the
 /// query's lifetime; otherwise the query executes inside the supplied
-/// transaction and observes its uncommitted writes. Either way a query that
-/// can write is refused before it runs.
+/// transaction and observes its uncommitted writes.
+///
+/// `refusingWrites` is the reason a query that writes cannot run here, and
+/// refusing is the default: the caller passes `nil` only when it holds a
+/// writable transaction. `lattice_query_writes` is what the decision turns on,
+/// so a query is refused before it runs rather than part way through.
 func executeMatch(
   database: OpaquePointer?, transaction borrowed: OpaquePointer?, cypher: String,
-  parameters: [String: Value], vectors: [String: [Float]] = [:]
+  parameters: [String: Value], vectors: [String: [Float]] = [:],
+  refusingWrites: String? = "this query writes, and runs through a read-only path"
 ) throws -> [Row] {
   var store = ParameterStore()
   defer { store.deallocate() }
@@ -22,13 +27,11 @@ func executeMatch(
   try check(cypher.withCString { lattice_query_prepare(database, $0, &query).rawValue })
   defer { lattice_query_free(query) }
 
-  if lattice_query_writes(query) {
-    // This path runs the query in a read-only transaction, so a writing query
-    // is refused here rather than by the engine. Say so: the engine's own
-    // message for READ_ONLY is about the database, which is not the problem.
-    throw queryError(
-      LatticeError.Code.readOnly.rawValue, query: nil,
-      message: "this query writes, and runs through a read-only path")
+  if let refusingWrites, lattice_query_writes(query) {
+    // Refused here rather than by the engine, so that the message can say
+    // which read-only thing is in the way: the engine's own message for
+    // READ_ONLY is about the database file, which is rarely the problem.
+    throw queryError(LatticeError.Code.readOnly.rawValue, query: nil, message: refusingWrites)
   }
 
   for (name, value) in parameters.sorted(by: { $0.key < $1.key }) {

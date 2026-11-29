@@ -5,7 +5,8 @@ extension Database {
   /// Executes a read-only native Cypher query and returns its rows as JSON.
   ///
   /// Bind untrusted values with `parameters`; parameter names omit the `$`
-  /// prefix used in Cypher. Queries that can write are rejected.
+  /// prefix used in Cypher. Queries that can write are refused; run those with
+  /// ``execute(_:)``.
   public func matchJSON(_ cypher: String, parameters: [String: Value] = [:]) throws -> String {
     try match(cypher, parameters: parameters).jsonText
   }
@@ -29,6 +30,29 @@ extension Database {
     return try executeMatch(
       database: handle, transaction: nil, cypher: cypher, parameters: parameters,
       vectors: vectors)
+  }
+
+  /// Runs a query that may write in its own write transaction, and returns the
+  /// rows it returned.
+  ///
+  /// The transaction commits when the query succeeds and rolls back when it
+  /// fails, so this is ``write(_:)`` around ``Transaction/execute(_:)`` for the
+  /// case where the query is the whole unit of work:
+  ///
+  /// ```swift
+  /// try database.execute("CREATE (p:Person {name: \("Ada")})")
+  /// ```
+  ///
+  /// ``match(_:)->[Row]`` stays read-only: it refuses a query that can write.
+  @discardableResult
+  public func execute(_ cypher: Cypher) throws -> [Row] {
+    try write { try $0.execute(cypher) }
+  }
+
+  /// Runs a query that may write in its own write transaction, and decodes each
+  /// row it returned.
+  public func execute<T: Decodable>(_ cypher: Cypher, as type: T.Type) throws -> [T] {
+    try write { try $0.execute(cypher, as: type) }
   }
 
   /// Returns the distinct labels currently assigned to at least one node.

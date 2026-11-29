@@ -1,13 +1,12 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** every section is **fixed** (see the note under each) except the
-one item raised under §3.3 — running a writing query in a borrowed write
-transaction — which is all that is left. §3.4's first bullet was **measured and
-dropped** rather than built.
+**Status:** every section is **fixed** (see the note under each), including the
+item this review raised itself under §3.3. §3.4's first bullet was **measured
+and dropped** rather than built. Nothing is left open.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 115/115 and 158/158 green,
+caused by the version bump. **After the fixes:** 125/125 and 158/158 green,
 `swift build`, `make docs` and `make docs-memory` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
@@ -429,14 +428,51 @@ problem: the engine's message for that code is "Database is read-only", about
 the file, when the real reason is the path. That refusal now carries its own
 message ("this query writes, and runs through a read-only path").
 
-**New open item it also surfaced.** That refusal is unconditional, including
+**New item it also surfaced — FIXED.** That refusal was unconditional, including
 when the Swift caller borrowed a *write* transaction —
-`database.write { try $0.matchJSON("CREATE …") }` is refused even though the
-engine would run it. `lattice_query_writes` is exactly the signal needed to
-allow it when the borrowed transaction is writable, which would make the typed
-query API able to mutate. The bridge does not currently know whether a borrowed
-transaction is read-write, so this needs either a flag passed down or the
-cursor rework in §4.1.
+`database.write { try $0.matchJSON("CREATE …") }` was refused even though the
+engine would have run it. §4.1 moved the cursor into Swift, so the flag that was
+missing is now just a property: `Transaction.isWritable`, set from whether
+``Database/read(_:)`` or ``Database/write(_:)`` supplied it.
+
+The capability is a **new method rather than a loosening of the old ones**.
+Letting `match` write when its transaction happens to be writable would make
+what a query does depend on where it is called, which is the opposite of the
+clarity §3.3 was about. So:
+
+- `Transaction.execute(_:)` runs a query that may write, in this transaction;
+  its writes commit and roll back with it. `execute(_:as:)` decodes the rows.
+- `Database.execute(_:)` wraps that in its own write transaction, for when the
+  query is the whole unit of work.
+- `match`, `matchJSON` and the typed `Query` still refuse any query that *can*
+  write, everywhere, and the refusal now says which read-only thing is in the
+  way: "runs through a read-only path" from `Database.match`, "match does not
+  run it; use execute" from `Transaction.match`, and "this transaction is
+  read-only" from `execute` in a `read {}` block. `executeMatch` takes the
+  reason as a parameter, defaulting to refusing, so a new call site has to opt
+  into writes deliberately.
+
+`lattice_query_writes` is still what the decision turns on, so a query is
+refused before it runs rather than part way through — one of the tests checks
+that a refused `CREATE` left nothing behind.
+
+New tests in `Tests/LatticeDBTests/ExecuteTests.swift` (10):
+`executeRunsAWritingQueryInABorrowedWriteTransaction`,
+`writesFromAnExecutedQueryBelongToTheTransaction` (visible to the rest of the
+transaction before it commits, and rolled back with it),
+`executeOnADatabaseOpensItsOwnWriteTransaction`,
+`executeDecodesTheRowsAQueryReturned`,
+`executeInAReadTransactionSaysTheTransactionIsReadOnly`,
+`matchStillRefusesAWritingQueryInAWriteTransaction`,
+`matchOnTheDatabaseKeepsItsOwnRefusalMessage`,
+`aFailingExecutedQueryStillCarriesTheEnginesDiagnostics`,
+`aReadOnlyQueryRunsThroughExecuteToo`, and
+`aTransactionKnowsWhetherItCanWrite`.
+
+<doc:QueryingAndUpdating>'s overview no longer says writes "never" go through
+Cypher — it says the reading methods refuse them and names the one spelling
+that does, while still pointing at `GraphPlan` and the `Transaction` methods as
+the better way to say most changes.
 
 ### 3.4 `lattice_batch_insert` and vector parameters — FIXED
 
@@ -751,5 +787,7 @@ on-disk names out as literals, since that is what an old file actually holds.
 11. ~~**4.3** (the smaller items)~~ — done; the metadata map needed no new C
     either, only a Swift way to build and read a value tree.
 
-What is left: the §3.3 item about running a writing query in a borrowed write
-transaction.
+12. ~~The §3.3 item~~ — done; `execute(_:)` runs a writing query where the
+    transaction allows it, and `match` still refuses one everywhere.
+
+Nothing is left. The review is closed.

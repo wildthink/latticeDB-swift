@@ -119,6 +119,8 @@ documentation instead and treat this module as the layer underneath.
 - ``JSONValue``
 - ``Database/matchJSON(_:parameters:)``
 - ``Database/matchJSON(_:)``
+- ``Database/execute(_:)``
+- ``Database/execute(_:as:)``
 - ``Database/nodeTypes()``
 - ``Database/nodeSummaryJSON(_:)``
 

@@ -168,7 +168,7 @@ public final class Database {
     var native: OpaquePointer?
     try check(
       lattice_begin(handle, writable ? LATTICE_TXN_READ_WRITE : LATTICE_TXN_READ_ONLY, &native))
-    let transaction = Transaction(native!, database: handle)
+    let transaction = Transaction(native!, database: handle, writable: writable)
     do {
       let value = try body(transaction)
       try transaction.commit()
@@ -191,9 +191,17 @@ public final class Transaction {
   /// The database this transaction belongs to, needed to prepare native queries.
   let database: OpaquePointer?
 
-  fileprivate init(_ handle: OpaquePointer, database: OpaquePointer?) {
+  /// Whether this transaction may write.
+  ///
+  /// ``Database/write(_:)`` supplies a writable transaction and
+  /// ``Database/read(_:)`` a read-only one. ``execute(_:)`` needs this to tell
+  /// a query it can run from one the engine would refuse.
+  public let isWritable: Bool
+
+  fileprivate init(_ handle: OpaquePointer, database: OpaquePointer?, writable: Bool) {
     self.handle = handle
     self.database = database
+    self.isWritable = writable
   }
 
   deinit { rollback() }

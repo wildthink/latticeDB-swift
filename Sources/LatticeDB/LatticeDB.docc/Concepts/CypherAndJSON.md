@@ -13,7 +13,8 @@ let json = try database.matchJSON("MATCH (p:Person) RETURN p.name")
 // [{"p.name":"Ada Chen"},{"p.name":"Ben Ortiz"}]
 ```
 
-Queries that can write are rejected. Mutations go through
+Queries that can write are refused on this path; ``Database/execute(_:)`` runs
+one. Mutations are usually better said through
 ``Database/write(_:)``, the ``Transaction`` methods, and ``GraphPlan``; see
 <doc:DeclarativeGraphs>.
 

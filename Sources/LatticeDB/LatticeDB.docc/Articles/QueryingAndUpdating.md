@@ -4,10 +4,18 @@ Read the graph with typed queries, and write it through declarations.
 
 ## Overview
 
-Reads and writes in LatticeDB are deliberately asymmetric. Reads may go through
-native Cypher; writes never do, because the bridge rejects any query that
-writes. Everything that changes the graph goes through a ``GraphPlan`` or the
-``Transaction`` methods, which is why the query API below is read-only.
+Reads and writes in LatticeDB are deliberately asymmetric. The reading methods
+— ``Database/match(_:)->[Row]``, ``Database/matchJSON(_:parameters:)`` and the typed
+``Query`` — refuse any query that *can* write, so what a query will do is clear
+from the method that runs it. Most things that change the graph are better said
+as a ``GraphPlan`` or through the ``Transaction`` methods, which are declarative
+and typed where Cypher is text.
+
+A writing query has one spelling: ``Transaction/execute(_:)``, or
+``Database/execute(_:)`` when the query is the whole unit of work. Reach for it
+when the change is easier to say in Cypher than to build — a pattern-wide
+`SET`, a `MERGE`, a `DETACH DELETE` over a match — and remember that its writes
+belong to the transaction that ran them.
 
 There are three layers of reading, each usable on its own and each built on the
 one below:
@@ -17,6 +25,7 @@ one below:
 | ``Query`` | the shape is a pattern over modeled entities |
 | ``Cypher`` and `Database.match(_:)` | you want to write the query yourself |
 | ``Database/matchJSON(_:parameters:)`` | you want the raw JSON |
+| ``Database/execute(_:)`` | the query writes |
 
 ## Typed queries
 

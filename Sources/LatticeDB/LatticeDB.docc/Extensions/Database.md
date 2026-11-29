@@ -38,6 +38,8 @@ own transactions internally.
 - ``matchCount(_:)``
 - ``matchJSON(_:parameters:)``
 - ``matchJSON(_:)``
+- ``execute(_:)``
+- ``execute(_:as:)``
 - ``nodeTypes()``
 - ``nodeSummaryJSON(_:)``
 

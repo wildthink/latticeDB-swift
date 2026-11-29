@@ -121,20 +121,59 @@ extension Transaction {
   /// as JSON.
   ///
   /// Unlike ``Database/matchJSON(_:parameters:)`` this observes writes made
-  /// earlier in the same transaction. Queries that write are still rejected.
+  /// earlier in the same transaction. Queries that write are still refused;
+  /// run those with ``execute(_:)``.
   public func matchJSON(_ cypher: String, parameters: [String: Value] = [:]) throws -> String {
     try match(cypher, parameters: parameters).jsonText
   }
 
   /// Runs a read-only native query inside this transaction and returns its rows.
   func match(
-    _ cypher: String, parameters: [String: Value] = [:], vectors: [String: [Float]] = [:]
+    _ cypher: String, parameters: [String: Value] = [:], vectors: [String: [Float]] = [:],
+    refusingWrites: String? = "this query writes, and match does not run it; use execute"
   ) throws -> [Row] {
     try withHandle { handle in
       try executeMatch(
         database: database, transaction: handle, cypher: cypher, parameters: parameters,
-        vectors: vectors)
+        vectors: vectors, refusingWrites: refusingWrites)
     }
+  }
+
+  /// Runs a query in this transaction, including one that writes, and returns
+  /// the rows it returned.
+  ///
+  /// ``match(_:)`` refuses a query that can write, whatever transaction it is
+  /// given, so that what a query will do is clear from the method that runs it.
+  /// This is the spelling that allows one:
+  ///
+  /// ```swift
+  /// try database.write { transaction in
+  ///   let rows = try transaction.execute(
+  ///     "CREATE (p:Person {name: \(name)}) RETURN id(p) AS id")
+  ///   return try rows[0].value("id", as: NodeID.self)
+  /// }
+  /// ```
+  ///
+  /// The writes belong to this transaction, so they commit or roll back with
+  /// it. A query that returns nothing returns no rows.
+  ///
+  /// - Throws: ``LatticeError/Code/readOnly`` as a
+  ///   ``QueryError/engine(_:)`` when the query writes and this transaction is
+  ///   read-only — ``Database/read(_:)`` supplies one of those — and whatever
+  ///   the engine reports for a query it cannot run.
+  @discardableResult
+  public func execute(_ cypher: Cypher) throws -> [Row] {
+    let cypher = try cypher.validated()
+    return try match(
+      cypher.text, parameters: cypher.parameters, vectors: cypher.vectors,
+      refusingWrites: isWritable
+        ? nil : "this query writes, and this transaction is read-only")
+  }
+
+  /// Runs a query in this transaction, including one that writes, and decodes
+  /// each row it returned.
+  public func execute<T: Decodable>(_ cypher: Cypher, as type: T.Type) throws -> [T] {
+    try decodeRows(execute(cypher), as: type)
   }
 
   /// Runs a ``Cypher`` query inside this transaction and returns its rows as
@@ -144,6 +183,10 @@ extension Transaction {
   }
 
   /// Runs a read-only native query inside this transaction and returns its rows.
+  ///
+  /// The query sees writes made earlier in this transaction. It may not make
+  /// any of its own, even in a writable transaction — ``execute(_:)`` is the
+  /// method that runs those.
   public func match(_ cypher: Cypher) throws -> [Row] {
     let cypher = try cypher.validated()
     return try match(cypher.text, parameters: cypher.parameters, vectors: cypher.vectors)
