@@ -215,7 +215,13 @@ extension MemoryStore {
         if request.mode == .tombstone {
           try redactAssertion(node, in: transaction)
         } else {
-          try transaction.deleteNode(node)
+          // An assertion cites its evidence and may supersede another, so a
+          // plain delete would be refused for the edges it still has. Facets
+          // come off first: detaching them prunes any facet left tagging
+          // nothing, which deleting the node alone would orphan rather than
+          // remove.
+          try detachFacets(from: node, in: transaction)
+          try transaction.detachDeleteNode(node)
         }
       }
 
@@ -225,7 +231,11 @@ extension MemoryStore {
         if request.mode == .tombstone {
           try redactEvidence(node, at: now, in: transaction)
         } else {
-          try transaction.deleteNode(node)
+          // Citations from assertions, and the facets this record was tagged
+          // with, are edges a plain delete would refuse. See the assertion
+          // branch above for why the facets come off separately.
+          try detachFacets(from: node, in: transaction)
+          try transaction.detachDeleteNode(node)
         }
       }
 
@@ -319,15 +329,16 @@ extension MemoryStore {
     try clearVector(node, in: transaction)
   }
 
-  /// Overwrites a record's embedding with zeroes.
+  /// Removes a record's embedding.
   ///
-  /// The native API has no vector removal, and an embedding of forgotten text
-  /// still answers a nearest-neighbor search for it. A zero vector is inert:
-  /// retrieval filters the record out on its state before the distance matters.
+  /// An embedding of forgotten text would still answer a nearest-neighbor
+  /// search for it, so the vector goes rather than being filtered out
+  /// afterwards: a removed vector is not a candidate at all.
+  ///
+  /// This runs whether or not the store has an embedder. A store reopened
+  /// without one still holds whatever vectors were written while it had one,
+  /// and those are exactly what a tombstone has to clear.
   private func clearVector(_ node: NodeID, in transaction: Transaction) throws {
-    guard let embedder else { return }
-    try transaction.setVector(
-      [Float](repeating: 0, count: Int(embedder.dimensions)), forKey: Keys.embedding,
-      onNode: node)
+    try transaction.removeVector(forKey: Keys.embedding, onNode: node)
   }
 }

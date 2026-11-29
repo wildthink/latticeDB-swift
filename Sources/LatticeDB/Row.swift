@@ -16,6 +16,77 @@ public enum QueryError: Error, Sendable, Equatable {
 
   /// A query built without a database was asked to run.
   case detachedQuery
+
+  /// The engine refused the query, or could not finish it.
+  ///
+  /// This replaces the bare ``LatticeError/native(_:)`` a failing query used to
+  /// raise: the engine's own message, and where in the query it points, are in
+  /// the ``QueryDiagnostics``.
+  case engine(QueryDiagnostics)
+}
+
+/// What the engine reported about a query it could not run.
+public struct QueryDiagnostics: Sendable, Equatable {
+  /// Where in running the query it went wrong.
+  public enum Stage: Int32, Sendable, Hashable {
+    case none = 0
+    case parse = 1
+    case semantic = 2
+    case plan = 3
+    case execution = 4
+  }
+
+  /// The span of query text the engine blamed, counting from 1.
+  public struct Location: Sendable, Equatable, Hashable {
+    public let line: Int
+    public let column: Int
+    /// The length of the blamed token, in characters.
+    public let length: Int
+  }
+
+  /// The native error code, named where this release knows it.
+  public let code: LatticeError.Code?
+
+  /// The raw native error code, including one this release does not name.
+  public let rawCode: Int32
+
+  /// Which stage of running the query failed.
+  public let stage: Stage
+
+  /// The engine's description of the failure, when it gave one.
+  public let message: String?
+
+  /// The engine's own identifier for the failure, such as `"SyntaxError"`.
+  public let identifier: String?
+
+  /// The query text the engine blamed, when it located the failure.
+  public let location: Location?
+}
+
+extension QueryError: CustomStringConvertible, LocalizedError {
+  public var description: String {
+    switch self {
+    case .malformedResult(let detail): "the result could not be parsed: \(detail)"
+    case .missingColumn(let column): "the row has no column '\(column)'"
+    case .valueTypeMismatch(let column, let expected):
+      "column '\(column)' does not hold a \(expected)"
+    case .notANode(let column): "column '\(column)' does not hold a node"
+    case .detachedQuery: "the query has no database to run against"
+    case .engine(let diagnostics): diagnostics.description
+    }
+  }
+
+  public var errorDescription: String? { description }
+}
+
+extension QueryDiagnostics: CustomStringConvertible {
+  public var description: String {
+    var text = message ?? LatticeError.native(rawCode).description
+    if let identifier { text = "\(identifier): \(text)" }
+    if let location { text += " (line \(location.line), column \(location.column))" }
+    if stage != .none { text += " [\(stage)]" }
+    return text
+  }
 }
 
 /// A JSON value returned by a query.

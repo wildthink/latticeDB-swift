@@ -207,11 +207,25 @@ extension MemoryStore {
   ///
   /// Both the whole query and each of its words are looked up, so a multi-word
   /// alias resolves as readily as a single term. Terms are appended rather than
-  /// substituted: the words actually typed still rank, and BM25 treats the
-  /// result as the bag of words it is.
+  /// substituted: the words actually typed still rank.
+  ///
+  /// The clauses are joined with `OR`, because the full-text query language
+  /// requires every space-separated word: appending a canonical term with a
+  /// space would demand both the alias and what it stands for, and so match
+  /// nothing. `AND` binds tighter than `OR`, so each clause stays a conjunction
+  /// of its own words without parentheses.
   func expandQuery(_ query: String) throws -> String {
+    try expansionClauses(query).joined(separator: " OR ")
+  }
+
+  /// The query itself, followed by the canonical form of every alias it
+  /// mentions, as separate clauses.
+  ///
+  /// Callers that search rather than display the result escape each clause
+  /// before joining it; see ``MemoryStore/fullTextQuery(for:)``.
+  func expansionClauses(_ query: String) throws -> [String] {
     let normalized = Alias.normalize(query)
-    guard !normalized.isEmpty else { return query }
+    guard !normalized.isEmpty else { return [query] }
     let terms = [normalized] + normalized.split(separator: " ").map(String.init)
     let present = Set(normalized.split(separator: " ").map(String.init))
 
@@ -229,7 +243,7 @@ extension MemoryStore {
         if added.insert(Alias.normalize(canonical)).inserted { additions.append(canonical) }
       }
     }
-    return additions.isEmpty ? query : ([query] + additions).joined(separator: " ")
+    return [query] + additions
   }
 
   // MARK: Storage

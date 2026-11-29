@@ -596,7 +596,7 @@ extension MemoryStore {
     // BM25 scores come from different indexes and are not comparable, so the
     // two lists are fused by rank rather than merged by score.
     // A query naming an alias also searches for what it stands for.
-    let expanded = try expandQuery(query)
+    guard let expanded = try fullTextQuery(for: query) else { return [] }
     let assertions = try database.fullTextSearch(
       expanded, label: Labels.assertion, property: Keys.text, limit: limit
     ).map { RecordAddress(node: $0.node, isAssertion: true) }
@@ -606,6 +606,42 @@ extension MemoryStore {
     // The lane labels are placeholders: this fusion's only output is an order,
     // and the caller labels the whole list `.lexical`.
     return reciprocalRankFusion([(0, assertions), (1, evidence)]).map(\.address)
+  }
+
+  /// Builds the full-text query for `query`, or `nil` when it holds no word to
+  /// match.
+  ///
+  /// A retrieval query is text someone typed, not a query in the engine's
+  /// language, so its operator characters are escaped: a leading `-` reads as
+  /// an exclusion, `*` as a prefix, `~` as typo tolerance and `"` as a phrase,
+  /// and a query of only exclusions — or of nothing at all — is an error rather
+  /// than an empty result. Alias expansion then contributes further clauses,
+  /// joined with `OR`.
+  func fullTextQuery(for query: String) throws -> String? {
+    let clauses = try expansionClauses(query).compactMap(Self.escapingOperators)
+    return clauses.isEmpty ? nil : clauses.joined(separator: " OR ")
+  }
+
+  /// Escapes each word of one clause, or returns `nil` for a clause with no
+  /// words. The spaces between words are left as the conjunction they are.
+  private static func escapingOperators(_ clause: String) -> String? {
+    let words = clause.split(whereSeparator: \.isWhitespace).map(escapingOperators(inWord:))
+    return words.isEmpty ? nil : words.joined(separator: " ")
+  }
+
+  private static func escapingOperators(inWord word: Substring) -> String {
+    var escaped = ""
+    for (offset, character) in word.enumerated() {
+      switch character {
+      case "*", "~", "\"": escaped.append("\\")
+      // Only a leading hyphen excludes; one inside a word is part of it.
+      case "-" where offset == 0: escaped.append("\\")
+      default: break
+      }
+      escaped.append(character)
+    }
+    // A bare `OR` is the operator itself.
+    return escaped == "OR" ? "\\OR" : escaped
   }
 
   /// Ranks records by the weighted sum of the facets they share with `facets`.

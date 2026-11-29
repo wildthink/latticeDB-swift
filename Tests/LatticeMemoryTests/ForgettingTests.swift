@@ -358,5 +358,32 @@ private func at(_ day: Int) -> Date {
     let result = try store.retrieve(
       RetrievalRequest(query: "distinctive marmalade", kinds: .evidence, mode: .vector))
     #expect(result.items.isEmpty)
+    // The vector is removed rather than neutralized, so the tombstone is not a
+    // candidate the state filter has to drop afterwards.
+    #expect(result.trace.candidates == 0)
+
+    try store.database.read { transaction in
+      let node = try #require(
+        try transaction.nodeIDs(label: MemoryStore.Labels.evidence).first)
+      try #expect(transaction.vector(forKey: MemoryStore.Keys.embedding, onNode: node) == nil)
+    }
+  }
+}
+
+@Test func erasingTakesCitationsAndFacetsWithIt() throws {
+  try withStore { store in
+    let evidence = try store.record(
+      EvidenceDraft(text: "my home address", facets: [Facet("person", "sam")])
+    ).evidence
+    let assertion = try store.assert(
+      AssertionProposal(slot: secret, value: .string("s")), from: evidence.id)
+
+    try store.forget(.identifiers([evidence.id], mode: .erase))
+
+    #expect(try store.evidence(evidence.id) == nil)
+    #expect(try store.assertion(assertion.id) == nil)
+    // A facet left tagging nothing would still say Sam was once here.
+    let facets = try store.database.read { try $0.nodeIDs(label: MemoryStore.Labels.facet) }
+    #expect(facets.isEmpty)
   }
 }

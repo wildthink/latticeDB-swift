@@ -54,10 +54,78 @@ public struct DatabaseConfiguration: Sendable {
 /// An error returned by LatticeDB or by a closed transaction.
 public enum LatticeError: Error, Sendable, Equatable {
   /// A native LatticeDB error code.
+  ///
+  /// Read it as ``code`` rather than comparing the integer, and ``message`` for
+  /// the engine's own description of it.
   case native(Int32)
 
   /// An operation was attempted after a transaction committed or rolled back.
   case transactionClosed
+}
+
+extension LatticeError {
+  /// A native LatticeDB error code, named.
+  ///
+  /// The raw values are the engine's, so a code this release does not know
+  /// stays readable as ``LatticeError/native(_:)``.
+  public enum Code: Int32, Sendable, Hashable, CaseIterable {
+    /// A failure none of the other codes describes.
+    case unspecified = -1
+    case io = -2
+    case corruption = -3
+    /// A node, edge, property, or index does not exist.
+    case notFound = -4
+    case alreadyExists = -5
+    case invalidArgument = -6
+    /// The transaction was aborted, or used after its database closed.
+    case transactionAborted = -7
+    /// A second writer was begun in this process while one was open.
+    case lockTimeout = -8
+    case readOnly = -9
+    case full = -10
+    /// Written by a newer release in a format this one cannot read.
+    case versionMismatch = -11
+    case checksum = -12
+    case outOfMemory = -13
+    /// The operation has no supporting index, or is not offered at all.
+    case unsupported = -14
+    case valueTooLarge = -15
+    /// Another process holds the database. Distinct from ``lockTimeout``.
+    case databaseLocked = -16
+    /// A node was deleted while it still had edges. Detach-delete takes them
+    /// with it; see ``Transaction/detachDeleteNode(_:)``.
+    case hasRelationships = -17
+    /// The open options contradict the vector index the database file records.
+    case configurationMismatch = -18
+    /// Written by a newer release that does not allow this one to write it.
+    case needsNewerWriter = -19
+  }
+
+  /// The named code, or `nil` for a code this release does not know.
+  public var code: Code? {
+    guard case .native(let code) = self else { return nil }
+    return Code(rawValue: code)
+  }
+
+  /// The engine's description of this error, or `nil` when it has none.
+  public var message: String? {
+    guard case .native(let code) = self else { return nil }
+    return lattice_error_message(lattice_error(rawValue: code)).map { String(cString: $0) }
+  }
+}
+
+extension LatticeError: CustomStringConvertible, LocalizedError {
+  public var description: String {
+    switch self {
+    case .transactionClosed:
+      return "the transaction has already committed or rolled back"
+    case .native(let raw):
+      let name = code.map { "\($0)" } ?? "native(\(raw))"
+      return message.map { "\(name): \($0)" } ?? name
+    }
+  }
+
+  public var errorDescription: String? { description }
 }
 
 /// An opened LatticeDB database.
@@ -167,9 +235,22 @@ public final class Transaction {
     }
   }
 
-  /// Deletes a node and its associated graph state.
+  /// Deletes a node that has no edges.
+  ///
+  /// Deleting a node that still has edges leaves them pointing at nothing, so
+  /// the engine refuses it and deletes nothing, as Cypher's `DELETE` does. Use
+  /// ``detachDeleteNode(_:)`` to take the edges with it. Deleting a node that
+  /// does not exist succeeds and does nothing.
   public func deleteNode(_ node: NodeID) throws {
     try withHandle { try check(lattice_bridge_node_delete($0, node)) }
+  }
+
+  /// Deletes a node and every edge it has, as Cypher's `DETACH DELETE` does.
+  ///
+  /// The edges are removed as part of this transaction, so a rollback restores
+  /// the node and its edges together.
+  public func detachDeleteNode(_ node: NodeID) throws {
+    try withHandle { try check(lattice_bridge_node_detach_delete($0, node)) }
   }
 
   /// Adds `label` to `node`.
@@ -269,7 +350,7 @@ public final class Transaction {
 /// Metadata for the LatticeDB native engine bundled by this package.
 public enum LatticeDB {
   /// The pinned native LatticeDB semantic version.
-  public static let nativeVersion = "0.16.0"
+  public static let nativeVersion = "0.18.1"
 }
 
 func check(_ code: Int32) throws {

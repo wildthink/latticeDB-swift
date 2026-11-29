@@ -20,6 +20,10 @@ int32_t lattice_bridge_node_create(lattice_txn *, const char *, uint64_t *);
 int32_t lattice_bridge_edge_create(lattice_txn *, uint64_t, uint64_t,
                                    const char *, uint64_t *);
 int32_t lattice_bridge_node_delete(lattice_txn *, uint64_t);
+/* Delete a node together with every relationship it has, as Cypher's
+   DETACH DELETE does. lattice_bridge_node_delete refuses a node that still
+   has relationships. */
+int32_t lattice_bridge_node_detach_delete(lattice_txn *, uint64_t);
 int32_t lattice_bridge_node_exists(lattice_txn *, uint64_t, bool *);
 int32_t lattice_bridge_node_add_label(lattice_txn *, uint64_t, const char *);
 int32_t lattice_bridge_node_remove_label(lattice_txn *, uint64_t, const char *);
@@ -37,14 +41,33 @@ int32_t lattice_bridge_all_node_ids(lattice_txn *, uint64_t **, size_t *);
 void lattice_bridge_free_node_ids(uint64_t *, size_t);
 int32_t lattice_bridge_node_labels(lattice_txn *, uint64_t, char **);
 void lattice_bridge_free_string(char *);
-int32_t lattice_bridge_match_json(lattice_database *, const char *, char **);
+/* What the engine reported about a query that could not run. `message` and
+   `code` are owned by the caller and freed with lattice_bridge_free_buffer();
+   either may be NULL, and both are when the failure carried no diagnostics.
+   `stage` is a lattice_query_error_stage. */
+typedef struct {
+  int32_t stage;
+  uint32_t line;
+  uint32_t column;
+  uint32_t length;
+  bool has_location;
+  char *message;
+  char *code;
+} lattice_bridge_query_error;
+
+/* The query entry points fill `error` (which may be NULL) when they return a
+   failure. Diagnostics come from the execute step, so a query that parses but
+   does not run carries the most detail. */
+int32_t lattice_bridge_match_json(lattice_database *, const char *, char **,
+                                  lattice_bridge_query_error *);
 int32_t lattice_bridge_match_json_parameters(lattice_database *, const char *,
                                              const lattice_bridge_parameter *,
-                                             size_t, char **);
+                                             size_t, char **,
+                                             lattice_bridge_query_error *);
 int32_t lattice_bridge_match_json_txn(lattice_database *, lattice_txn *,
                                       const char *,
                                       const lattice_bridge_parameter *, size_t,
-                                      char **);
+                                      char **, lattice_bridge_query_error *);
 void lattice_bridge_free_json(char *);
 void lattice_bridge_free_buffer(char *);
 int32_t lattice_bridge_node_property(lattice_txn *, uint64_t, const char *,
@@ -83,6 +106,17 @@ int32_t lattice_bridge_fts_search(lattice_database *, lattice_txn *,
                                   uint64_t **, float **, size_t *);
 int32_t lattice_bridge_node_set_vector(lattice_txn *, uint64_t, const char *,
                                        const float *, uint32_t);
+/* Read a node's vector as this transaction sees it. A node with no vector, or
+   a database with no vector index, yields *vector = NULL and *dimensions = 0
+   rather than an error. The vector is owned by the caller and freed with
+   lattice_bridge_free_node_vector(). */
+int32_t lattice_bridge_node_get_vector(lattice_txn *, uint64_t, const char *,
+                                       float **, uint32_t *);
+int32_t lattice_bridge_node_remove_vector(lattice_txn *, uint64_t,
+                                          const char *);
+/* Frees a vector from lattice_bridge_node_get_vector. Distinct from
+   lattice_bridge_free_vector(), which frees an embedding. */
+void lattice_bridge_free_node_vector(float *, uint32_t);
 int32_t lattice_bridge_vector_search(lattice_database *, lattice_txn *,
                                      const float *, uint32_t, uint32_t,
                                      uint16_t, uint64_t **, float **, size_t *);

@@ -115,10 +115,10 @@ public struct EdgeSnapshot: Sendable, Equatable, Decodable {
 }
 
 /// The native code reported when a node, edge, or property does not exist.
-let latticeNotFound: Int32 = -4
+let latticeNotFound = LatticeError.Code.notFound.rawValue
 
 /// The native code reported when an operation has no supporting index.
-let latticeUnsupported: Int32 = -14
+let latticeUnsupported = LatticeError.Code.unsupported.rawValue
 
 extension Transaction {
   /// Runs a read-only native query inside this transaction and returns its rows

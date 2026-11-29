@@ -275,3 +275,26 @@ private func threw(_ body: () throws -> Void) -> Bool {
     #expect(empty == "")
   }
 }
+
+// MARK: - Operator characters in a typed query
+
+@Test func operatorCharactersInAQueryAreLiteralRatherThanAnError() throws {
+  try withStore { store in
+    try evidence(store, "a cost-benefit analysis of the rollout")
+
+    // A leading hyphen is the exclusion operator, and a query of only
+    // exclusions is an error rather than an empty result. Typed text is
+    // escaped, so this reads as the word it looks like.
+    let excluded = try store.retrieve(RetrievalRequest(query: "-benefit", mode: .lexical))
+    #expect(!excluded.items.isEmpty)
+
+    for hostile in ["*", "~", "\"", "OR", "-"] {
+      let result = try store.retrieve(RetrievalRequest(query: hostile, mode: .lexical))
+      #expect(result.items.isEmpty)
+    }
+
+    // Nothing to match is no results, not a failure.
+    let empty = try store.retrieve(RetrievalRequest(query: "", mode: .lexical))
+    #expect(empty.items.isEmpty)
+  }
+}

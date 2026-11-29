@@ -138,22 +138,51 @@ func executeMatchJSON(
       }
       return try bridgeParameters.withUnsafeBufferPointer { parameters in
         var output: UnsafeMutablePointer<CChar>?
+        var diagnostics = lattice_bridge_query_error()
         let code = cypher.withCString { cypher in
           if let transaction {
             lattice_bridge_match_json_txn(
-              database, transaction, cypher, parameters.baseAddress, parameters.count, &output)
+              database, transaction, cypher, parameters.baseAddress, parameters.count, &output,
+              &diagnostics)
           } else {
             lattice_bridge_match_json_parameters(
-              database, cypher, parameters.baseAddress, parameters.count, &output)
+              database, cypher, parameters.baseAddress, parameters.count, &output, &diagnostics)
           }
         }
-        try check(code)
+        if code != 0 { throw queryError(code, diagnostics) }
         guard let output else { return "[]" }
         defer { lattice_bridge_free_json(output) }
         return String(cString: output)
       }
     }
   }
+}
+
+/// Builds the error for a query the engine refused, consuming the diagnostics.
+///
+/// The engine populates its diagnostics at the execute step, so a failure
+/// before that — binding a parameter the query does not declare, say — carries
+/// a code and nothing else. Both strings are owned by this side and freed here.
+private func queryError(
+  _ code: Int32, _ diagnostics: lattice_bridge_query_error
+) -> QueryError {
+  defer {
+    if let message = diagnostics.message { lattice_bridge_free_buffer(message) }
+    if let identifier = diagnostics.code { lattice_bridge_free_buffer(identifier) }
+  }
+  let location = diagnostics.has_location
+    ? QueryDiagnostics.Location(
+      line: Int(diagnostics.line), column: Int(diagnostics.column),
+      length: Int(diagnostics.length))
+    : nil
+  return .engine(
+    QueryDiagnostics(
+      code: LatticeError.Code(rawValue: code),
+      rawCode: code,
+      stage: QueryDiagnostics.Stage(rawValue: diagnostics.stage) ?? .none,
+      message: diagnostics.message.map { String(cString: $0) },
+      identifier: diagnostics.code.map { String(cString: $0) },
+      location: location))
 }
 
 private func bridgeParameter(

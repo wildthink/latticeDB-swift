@@ -1,0 +1,369 @@
+# Review: simplify and optimize against native LatticeDB 0.18.1
+
+**Status:** §1.1, §1.2, §2.1 and §3.3 are **fixed** (see the note under
+each). Everything else is still open, plus one new item raised under §3.3.
+
+**Test baseline when this review was written:** `swift test` —
+`LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
+caused by the version bump. **After the fixes:** 68/68 and 155/155 green,
+`swift build` clean.
+
+The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
+*behavioral* and already break this package; the rest is new surface the Swift
+layer does not reach, some of which replaces code we hand-rolled because the
+native API lacked it.
+
+---
+
+## 1. Breakage to fix first
+
+### 1.1 `deleteNode` now refuses a node that has edges — `erase` mode is broken
+
+`Tests/LatticeMemoryTests/ForgettingTests.swift:94` fails with `.native(-17)`
+(`LATTICE_ERROR_HAS_RELATIONSHIPS`). 0.18.1 changed `lattice_node_delete` to
+match Cypher `DELETE`: it deletes nothing while the node has relationships the
+transaction can see. Every call site that deletes a node which may be connected
+is now broken:
+
+- `Sources/LatticeMemory/Forgetting.swift:218` (retracted assertions, `.erase`)
+- `Sources/LatticeMemory/Forgetting.swift:228` (evidence, `.erase`)
+- `Sources/LatticeMemory/Facet.swift:154`, `Alias.swift:135`,
+  `PinnedNote.swift:87`, `Jobs.swift:295`
+- `Sources/LatticeDB/GraphPlan.swift:241` (the `.deleteNode` verb)
+- `Sources/lattice/main.swift:287` (`node delete`)
+
+0.18.1 added `lattice_node_detach_delete` for exactly this.
+
+**Fixed.** `lattice_bridge_node_detach_delete` forwards to it, and
+`Transaction.detachDeleteNode(_:)` exposes it; `deleteNode` keeps the strict
+meaning, now documented as such. The two erase paths in `Forgetting` use the
+detaching form, and call `detachFacets` first — detach-delete would otherwise
+take the `mentions` edges and leave the facet nodes behind, and a `person:sam`
+node tagging nothing is the leak `detachFacets` exists to close. Regression test:
+`deletingAConnectedNodeNeedsDetaching` (LatticeDBTests) and
+`erasingTakesCitationsAndFacetsWithIt` (LatticeMemoryTests).
+
+The other six call sites were checked and left strict: the only edges this module
+creates are `mentions`, `evidencedBy` and `supersedes`, and alias, note, job and
+pruned-facet nodes carry none of them.
+
+Still open: what `GraphPlan`'s `.deleteNode` and the CLI's `node delete` should
+mean. Both are strict today, which matches Cypher, but it is a silent behavior
+change for anyone coming from 0.16.0 and `-17` reaches the CLI as a bare integer
+until §3.3 lands.
+
+### 1.2 Full-text queries are conjunctive — alias expansion finds nothing
+
+`Tests/LatticeMemoryTests/AliasTests.swift:240` fails. 0.18.1 documents the FTS
+query language for the first time: **space-separated words are all required**,
+`OR` is explicit. `Alias.expandQuery` (`Sources/LatticeMemory/Alias.swift:232`)
+appends the canonical term with a space:
+
+```swift
+return additions.isEmpty ? query : ([query] + additions).joined(separator: " ")
+```
+
+so `"fra"` expands to `"fra Frankfurt"`, which requires *both* words and matches
+nothing. Measured directly against 0.18.1 on one document containing
+"Frankfurt":
+
+| query               | hits |
+|---------------------|------|
+| `fra Frankfurt`     | 0    |
+| `fra OR Frankfurt`  | 1    |
+| `Frankfurt`         | 1    |
+
+**Fixed.** `expandQuery` splits into `expansionClauses(_:)` (the query, then one
+clause per alias) and joins with ` OR `. No parentheses are needed: `AND` binds
+tighter, so each clause stays a conjunction of its own words — verified against
+0.18.1, `"cost analysis OR zzz yyy"` matches a document holding only the first
+pair.
+
+The same change also made two queries throw where they used to return nothing: a
+query of only exclusions and an empty query both give
+`LATTICE_ERROR_INVALID_ARG` (measured: `"-nothing"` → `.native(-6)`, `""` →
+`.native(-6)`), and `lexicalRanking` passed user text straight through. **Also
+fixed**, by `MemoryStore.fullTextQuery(for:)`, which escapes each word of each
+clause before joining — a leading `-`, and any `*`, `~`, `"` or bare `OR` — and
+returns `nil`, so the lane returns no results, when nothing is left to match.
+The escapes were verified individually against 0.18.1. A hyphen *inside* a word
+is left alone: `cost-benefit` matches unescaped. Regression test:
+`operatorCharactersInAQueryAreLiteralRatherThanAnError`.
+
+Still open, and not covered by a test: **multi-word user queries are silently
+narrowed.** `retrieve(query: "home address")` now requires both words. That is
+the engine's documented behavior and may well be what you want, but it is a
+recall change from 0.16.0 that nothing in this package chose. If the lexical lane
+should favor recall, `fullTextQuery(for:)` is now the one place to build the
+disjunction.
+
+### 1.3 Writing `.null` no longer stores a null — it removes the property
+
+0.18.1: "A `LATTICE_VALUE_NULL` value removes the property … no property is ever
+stored as null. (Up to 0.18.0 it stored the null.)" This package writes `.null`
+in a dozen places to mean "clear" — `Forgetting.swift:197,305,316,317`,
+`Ingest.swift:406,426,428,432`, `Jobs.swift:344,346` — so the new behavior is
+what the code actually wanted, and reads still come back `.null` because
+`Match.swift:257` maps `NOT_FOUND` to `.null`. Nothing fails today.
+
+What to check rather than assume: `Schema.swift:193` (`actual == .null &&
+rule.allowsNull`) and anything that distinguishes "present but null" from
+"absent". There is no longer any such distinction. If the schema layer relies on
+it, that rule is now unenforceable and should be stated as such.
+
+---
+
+## 2. Hand-rolled code the update makes deletable
+
+### 2.1 The zero-vector redaction hack
+
+`Forgetting.clearVector` (`Sources/LatticeMemory/Forgetting.swift:321-333`)
+carries this comment:
+
+> The native API has no vector removal, and an embedding of forgotten text still
+> answers a nearest-neighbor search for it. A zero vector is inert …
+
+0.18.1 added `lattice_node_remove_vector`.
+
+**Fixed.** `Transaction.removeVector(forKey:onNode:)` and
+`Transaction.vector(forKey:onNode:)` wrap the two new calls, and `clearVector`
+removes the vector instead of writing zeroes. The tombstone is no longer a
+nearest-neighbor candidate the state filter has to drop afterwards —
+`forgettingClearsTheStoredEmbedding` now asserts `trace.candidates == 0` and
+reads the vector back as `nil`, neither of which the zero-vector version could
+have claimed.
+
+Two behaviors worth knowing, both probed against 0.18.1 rather than taken from
+the header, and both now covered by `vectorsReadBackAndCanBeRemoved` and
+`aDatabaseWithoutVectorsReadsBackNoVector`:
+
+- Under the default cosine metric a **committed** vector reads back unit-scaled
+  — `[3, 4]` returns as `[0.6, 0.8]` — while one written in the open transaction
+  reads back exactly as written. The index holds no second copy, so this is not
+  a rounding artifact and not something the wrapper can undo.
+- Reading or removing a vector on a database opened **without**
+  `vectorDimensions` is not an error (only writing one is), and removing a
+  vector a node does not have succeeds. So `clearVector` no longer guards on the
+  embedder — which also closes a narrow hole, since a store reopened without an
+  embedder still holds the vectors written while it had one, and those are
+  exactly what a tombstone must clear.
+
+`lattice_free_vector` is a different free from the embedding one the bridge
+already wrapped, so it got its own forwarder
+(`lattice_bridge_free_node_vector`); crossing them would have handed the wrong
+allocator a live pointer.
+
+### 2.2 Stale header duplication
+
+`Sources/CLattice/include/lattice.h` and
+`Sources/CLatticeApple/include/lattice.h` are byte-identical 55 KB copies, and
+the 0.18.1 bump edited both (435 changed lines each — between them, all but a
+handful of the bump's diff). `CLattice` is not a SwiftPM target at all — only
+`Scripts/sync-lattice-header.sh`, `Scripts/build-apple-xcframework.sh`,
+`verify-native` and `README.md:104` refer to it, as the "vendored canonical
+header".
+
+It does earn its keep as the copy the xcframework ships, but it does not need to
+live under `Sources/` pretending to be a target. Either move it to
+`Native/include/lattice.h` (next to `LatticeDB.lock`, which is where the
+provenance already lives) and point the three scripts there, or drop it and have
+`build-apple-xcframework.sh` copy `CLatticeApple`'s. Either way the per-release
+diff halves and there is one header that can be stale instead of two.
+
+---
+
+## 3. New surface worth exposing
+
+### 3.1 Open options: still on v3, two versions behind
+
+`lattice_bridge_open` (`Sources/LatticeBridge/lattice_bridge.c:6-16`) builds a
+`lattice_open_options_v3` and calls `lattice_open_v3`, flattened to four
+arguments. `DatabaseConfiguration` therefore cannot express anything added since
+0.16.0:
+
+| v5 field | why you want it |
+|---|---|
+| `sync_mode` | `NORMAL` hands the commit to the OS and returns instead of syncing the log on every commit. This is the single largest write-throughput lever in the API, and for a memory store that commits per `record()` it is likely the right default with `FULL` opt-in. |
+| `full_fsync` | macOS-only: whether a sync asks the drive to flush its cache. |
+| `lock` (v4) | file locking, on by default; needed to opt out on network filesystems. |
+| `vector_metric`, `vector_m`, `vector_ef_construction` | HNSW configuration, fixed at index creation. Today every database this package creates gets cosine/16/200 and can never be anything else. |
+| `changefeed_retention` + `_value` | bounds `__lattice_changes` growth (`all`/`off`/`last:n`/`age:d`). Unbounded today. |
+
+Note the open options are a plain C struct — Swift can populate and pass
+`lattice_open_options_v5` directly. Moving `open` out of the bridge is less code
+than extending the flattened signature to seventeen arguments, and it stops the
+bridge needing an edit on every future options version.
+
+Do **not** bother with `enable_adjacency_cache`: the 0.18.1 header is explicit
+that nothing in the API reads it, so it costs a little on each edge write and
+speeds up nothing.
+
+### 3.2 Checkpoints — not exposed at all
+
+`lattice_checkpoint` and `lattice_set_auto_checkpoint` are new and unreachable.
+Commits auto-checkpoint every 1000 WAL frames by default, and close folds the log
+in. That is fine until a long-lived store wants to control the pause: expose
+`Database.checkpoint(_ mode:) -> CheckpointStats` and
+`Database.setAutoCheckpoint(maxWALFrames:minInterval:)`. `checkpoint_stats`
+(`pages_flushed`, `duration_ns`, `checkpoint_lsn`, `wal_truncated`) is also the
+only diagnostic this package could offer for "why did that commit take so long".
+
+Caveat for the implementation: a checkpoint is refused with `LOCK_TIMEOUT` while
+an open transaction already has records in the log, so it must not be callable
+from inside `write {}`.
+
+### 3.3 Query diagnostics — a Cypher syntax error is a bare integer
+
+`LatticeError.native(Int32)` was the whole error story. 0.18.1 ships
+`lattice_error_message(code)` (available since 0.16.0 and unused) plus
+`lattice_query_last_error_message/_code/_stage` and
+`_has_location/_line/_column/_length`, populated when `lattice_query_execute`
+fails.
+
+**Fixed.** Three parts:
+
+1. `LatticeError.Code` names all 19 documented codes, and `LatticeError` gained
+   `code`, `message` (the engine's own text) and a `description`, with
+   `LocalizedError` so the text reaches the CLI. The `native(Int32)` case is
+   unchanged, so nothing that pattern-matches on the integer broke; `code` is
+   `nil` for a code this release does not know, which keeps a future code
+   readable rather than crashing. The two ad-hoc constants in `Match.swift`
+   (`latticeNotFound`, `latticeUnsupported`) now derive from the enum.
+2. The bridge captures the diagnostics before it frees the query handle — the
+   strings are `strdup`ed, since the handle owns them — and hands them back
+   through a `lattice_bridge_query_error` out-param on the three `match_json`
+   entry points.
+3. `QueryError.engine(QueryDiagnostics)` replaces the bare `LatticeError` a
+   failing query used to raise, carrying code, stage, message, the engine's own
+   identifier and a `Location` (line, column, token length).
+
+What that turned into in practice, measured:
+
+| query | before | now |
+|---|---|---|
+| `MATCH (n:Person) RETRUN n` | `.native(-6)` | `Expected MATCH, OPTIONAL MATCH, WHERE, RETURN, … (line 1, column 18) [parse]`, token length 6 |
+| `MATCH (n) RETURN nope(n)` | `.native(-6)` | `unknown_function: Unknown function 'nope' (line 1, column 18) [semantic]` |
+| `RETURN $absent` | `.native(-1)` | `ParameterNotFound: Parameter $absent was not given a value (line 1, column 8) [execution]` |
+
+Tests: `aSyntaxErrorReportsWhereItIs`,
+`aSemanticErrorCarriesTheEnginesOwnIdentifier`,
+`aWritingQueryOnTheReadOnlyPathSaysSo`, `nativeErrorsReadAsNamedCodesWithMessages`.
+
+**Correction to this review as first written:** `lattice_query_writes` is *not*
+unused — `match_json_common` already calls it, and refuses a writing query with
+`LATTICE_ERROR_READ_ONLY` before executing. Which surfaced a worse-than-cosmetic
+problem: the engine's message for that code is "Database is read-only", about
+the file, when the real reason is the path. That refusal now carries its own
+message ("this query writes, and runs through a read-only path").
+
+**New open item it also surfaced.** That refusal is unconditional, including
+when the Swift caller borrowed a *write* transaction —
+`database.write { try $0.matchJSON("CREATE …") }` is refused even though the
+engine would run it. `lattice_query_writes` is exactly the signal needed to
+allow it when the borrowed transaction is writable, which would make the typed
+query API able to mutate. The bridge does not currently know whether a borrowed
+transaction is read-write, so this needs either a flag passed down or the
+cursor rework in §4.1.
+
+### 3.4 `lattice_batch_insert` and vector parameters
+
+- `lattice_batch_insert` creates many labeled nodes with vectors in one call.
+  `Ingest.write(_ evidence:)`/`write(_ assertion:)`
+  (`Sources/LatticeMemory/Ingest.swift:387,412`) create nodes one at a time; a
+  bulk `record()` path is the obvious consumer. Worth measuring before building
+  — the win is per-call overhead, not per-byte, so it only pays on large batches.
+- `lattice_query_bind_vector` is unused, and `Value` has no vector case, so a
+  Cypher query cannot bind a vector parameter and the `<=>` operator is
+  unreachable from the typed query API. That is the gap that makes 3.1's
+  `vector_metric` worth less than it looks.
+
+---
+
+## 4. Pre-existing costs the update does not change
+
+These are not caused by 0.18.1, but they are the largest things in the stack and
+worth deciding on while the bridge is being touched anyway.
+
+### 4.1 Every query result is serialized to JSON text and re-parsed — twice
+
+The native result API is a cursor: `lattice_result_next`,
+`lattice_result_column_name`, `lattice_result_get`. The bridge does not use it
+as one. `lattice_bridge_match_json*` walks the result, writes JSON into an
+`open_memstream` buffer (`lattice_bridge.c:100-250`), and hands Swift a C
+string; Swift then parses it with `JSONDecoder` (`Match.swift:34,145,283`).
+`Row.decode` goes a third round: `JSONDecoder().decode(T.self, from:
+JSONEncoder().encode(json))` (`Row.swift:137,142`) re-encodes the already-parsed
+tree back to `Data` to decode it.
+
+So every row crosses: native value → hand-written JSON text → `JSONValue` tree →
+`Data` → `T`. Three serializations where zero are needed. Two independent fixes,
+in order of payoff:
+
+1. **Drop the re-encode in `Row`.** Implement `Decoder` over `JSONValue`
+   directly (or build the `T` from the typed accessors). No C changes, no API
+   change, removes one full encode+decode per decoded row.
+2. **Replace `match_json` with a cursor bridge.** `lattice_bridge_result_next` /
+   `_column_count` / `_column_name` / `_get_scalar` mirroring the scalar
+   flattening the bridge already does for properties, and a Swift `Sequence` over
+   it. This deletes ~150 lines of hand-written JSON escaping from the bridge,
+   removes the whole-result-set buffering (today a query materializes every row
+   as text before Swift sees the first one), and is the only way `BYTES`,
+   `VECTOR`, `LIST` and `MAP` columns become reachable.
+
+### 4.2 Half the bridge is pass-through
+
+Of the ~50 bridge entry points, roughly half are one-line forwarders that add
+nothing — `close`, `commit`, `rollback`, `node_create`, `edge_create`,
+`node_delete`, `node_exists`, `node_add_label`, `node_remove_label`,
+`edge_delete`, `nodes_with_label`, `all_node_ids`, `free_node_ids`,
+`node_labels`, `free_string`, `hash_embed`, `stream_batch_free`, and the
+embedding-client trio. Swift imports those signatures fine; the bridge earns its
+keep only where a `lattice_value` union, an options struct, or a result walk is
+involved.
+
+Cheaper than it looks, and confirmed by §3.3: `lattice_bridge.h` includes
+`<lattice.h>`, so **the whole native API is already visible to Swift through
+`LatticeBridge`** — `LatticeError.message` calls `lattice_error_message`
+directly, with no forwarder and no import change. Deleting a forwarder is
+therefore a deletion, not a migration.
+
+Collapsing the forwarders means `LatticeDB` imports the C module for the plain
+calls and `LatticeBridge` only for the value/struct helpers. That is maybe 250
+lines of C and header deleted, and one fewer place to edit for each new native
+function (today every addition needs a header line, a C line, and a Swift line).
+
+### 4.3 Smaller items
+
+- `Transaction.labels(of:)` (`LatticeDB.swift:208`) splits the native labels
+  string on `,`, so a label containing a comma round-trips wrong. The native API
+  returns one comma-joined string, so this needs either a rejection of commas in
+  labels at write time or a documented restriction.
+- `scalar()` in the bridge (`lattice_bridge.c:54`) calls `strlen(string)` for
+  `LATTICE_VALUE_STRING` without a NULL check. Swift never passes NULL with
+  type 4 today, so it is latent, not live — but the header explicitly allows a
+  NULL string pointer when the length is zero, and a guard is one line.
+- `withCStringPointers` (`Queries.swift:182`) builds its pointer array by
+  recursive closure nesting, one level per parameter. It works, but a
+  `withUnsafeTemporaryAllocation` over pre-flattened buffers is both flatter and
+  cheaper for a query with many parameters.
+- Evidence metadata is stored as N prefix-named scalar properties plus a
+  `metadataKeys` sentinel string (`Ingest.swift:400-407`), because the native API
+  cannot enumerate properties by prefix. It still cannot — but
+  `LATTICE_VALUE_MAP` exists and would hold the whole dictionary in one property,
+  deleting the sentinel, the prefix scheme, and the redaction loop at
+  `Forgetting.swift:303-306`. This needs 4.1's value support in the bridge
+  first.
+
+---
+
+## Suggested order
+
+1. ~~**1.1** and **1.2**~~ — done; the suite is green.
+2. ~~**2.1** (vector removal + read)~~ — done.
+3. ~~**3.3** (typed errors with native messages)~~ — done.
+4. **3.1** (open options v5, `sync_mode` above all) — the write-throughput lever.
+5. **4.1 step 1** (drop `Row`'s re-encode) — cheap, no API change.
+6. **2.2** (one header), **4.2** (collapse forwarders) — housekeeping, best done
+   together since both touch the bridge boundary.
+7. **4.1 step 2** (cursor bridge) — the big one, and the gate on `MAP`
+   metadata (4.3) and vector parameters (3.4).

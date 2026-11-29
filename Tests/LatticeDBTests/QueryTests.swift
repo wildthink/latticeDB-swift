@@ -218,3 +218,53 @@ private func seededDatabase() throws -> (Database, String) {
       "p0": .integer(1_000_000), "p1": .integer(1_000_000), "p2": .integer(21),
     ])
 }
+
+// MARK: - Diagnostics
+
+private func diagnostics(_ cypher: String, parameters: [String: Value] = [:]) throws
+  -> QueryDiagnostics
+{
+  let path = FileManager.default.temporaryDirectory
+    .appendingPathComponent("diagnostics-\(UUID().uuidString).db")
+    .path
+  defer { try? FileManager.default.removeItem(atPath: path) }
+
+  let database = try Database(path: path)
+  do {
+    _ = try database.matchJSON(cypher, parameters: parameters)
+    throw QueryError.malformedResult("expected \(cypher) to fail")
+  } catch let error as QueryError {
+    guard case .engine(let diagnostics) = error else { throw error }
+    return diagnostics
+  }
+}
+
+@Test func aSyntaxErrorReportsWhereItIs() throws {
+  let parse = try diagnostics("MATCH (n:Person) RETRUN n")
+  #expect(parse.code == .invalidArgument)
+  #expect(parse.stage == .parse)
+  // The engine names the token it blamed, which a bare error code could not.
+  #expect(parse.message?.contains("Expected") == true)
+  #expect(parse.location?.line == 1)
+  #expect(parse.location?.column == 18)
+  #expect(parse.location?.length == 6)
+}
+
+@Test func aSemanticErrorCarriesTheEnginesOwnIdentifier() throws {
+  let unknown = try diagnostics("MATCH (n) RETURN nope(n)")
+  #expect(unknown.stage == .semantic)
+  #expect(unknown.identifier == "unknown_function")
+  #expect(unknown.message?.contains("nope") == true)
+
+  let missing = try diagnostics("RETURN $absent")
+  #expect(missing.stage == .execution)
+  #expect(missing.identifier == "ParameterNotFound")
+}
+
+@Test func aWritingQueryOnTheReadOnlyPathSaysSo() throws {
+  let writing = try diagnostics("CREATE (n:Person)")
+  #expect(writing.code == .readOnly)
+  // Not the engine's "database is read-only", which would be about the file.
+  #expect(writing.message == "this query writes, and runs through a read-only path")
+  #expect(writing.location == nil)
+}

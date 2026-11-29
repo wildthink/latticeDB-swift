@@ -44,6 +44,50 @@ extension Transaction {
     }
   }
 
+  /// Returns the vector stored on `node` under `key`, or `nil` when it has
+  /// none.
+  ///
+  /// A vector set or removed earlier in this transaction reads back as this
+  /// transaction left it. A database opened without
+  /// ``DatabaseConfiguration/vectorDimensions`` stores no vectors, so every
+  /// node reads back `nil` rather than failing.
+  ///
+  /// Under the default cosine metric the index keeps each vector scaled to unit
+  /// length and the database holds no other copy, so a *committed* vector reads
+  /// back normalized: `[3, 4]` returns as `[0.6, 0.8]`. The direction, and so
+  /// every distance, is unchanged. A vector written by this transaction and not
+  /// yet committed reads back exactly as written.
+  ///
+  /// - Throws: ``LatticeError/native(_:)`` when `node` does not exist.
+  public func vector(forKey key: String, onNode node: NodeID) throws -> [Float]? {
+    try withHandle { handle in
+      var buffer: UnsafeMutablePointer<Float>?
+      var dimensions: UInt32 = 0
+      try key.withCString {
+        try check(lattice_bridge_node_get_vector(handle, node, $0, &buffer, &dimensions))
+      }
+      guard let buffer else { return nil }
+      defer { lattice_bridge_free_node_vector(buffer, dimensions) }
+      guard dimensions > 0 else { return nil }
+      return Array(UnsafeBufferPointer(start: buffer, count: Int(dimensions)))
+    }
+  }
+
+  /// Removes the vector stored on `node` under `key`.
+  ///
+  /// The node keeps its labels and properties, reads back no vector, and stops
+  /// being returned by nearest-neighbor search. Removing a vector the node does
+  /// not have succeeds and changes nothing.
+  ///
+  /// - Throws: ``LatticeError/native(_:)`` when `node` does not exist.
+  public func removeVector(forKey key: String, onNode node: NodeID) throws {
+    try withHandle { handle in
+      try key.withCString {
+        try check(lattice_bridge_node_remove_vector(handle, node, $0))
+      }
+    }
+  }
+
   /// Returns the `limit` nearest neighbors of `vector` within this transaction.
   ///
   /// Unlike ``Database/vectorSearch(_:limit:efSearch:)``, this sees vectors

@@ -36,6 +36,9 @@ int32_t lattice_bridge_edge_create(lattice_txn *txn, uint64_t source,
 int32_t lattice_bridge_node_delete(lattice_txn *txn, uint64_t node) {
   return lattice_node_delete(txn, node);
 }
+int32_t lattice_bridge_node_detach_delete(lattice_txn *txn, uint64_t node) {
+  return lattice_node_detach_delete(txn, node);
+}
 int32_t lattice_bridge_node_exists(lattice_txn *txn, uint64_t node, bool *out) {
   return lattice_node_exists(txn, node, out);
 }
@@ -199,17 +202,44 @@ static void json_value(FILE *stream, lattice_value value) {
     fputs("null", stream);
   }
 }
+/* Reads the engine's diagnostics off a query that failed. The strings are
+   copied because the query handle is freed before the caller sees them. */
+static void capture_query_error(lattice_query *query,
+                                lattice_bridge_query_error *error) {
+  if (!error)
+    return;
+  error->stage = (int32_t)lattice_query_last_error_stage(query);
+  error->has_location = lattice_query_last_error_has_location(query);
+  error->line = lattice_query_last_error_line(query);
+  error->column = lattice_query_last_error_column(query);
+  error->length = lattice_query_last_error_length(query);
+  const char *message = lattice_query_last_error_message(query);
+  error->message = message ? strdup(message) : NULL;
+  const char *code = lattice_query_last_error_code(query);
+  error->code = code ? strdup(code) : NULL;
+}
 static int32_t match_json_common(lattice_database *database,
                                  lattice_txn *borrowed, const char *cypher,
                                  const lattice_bridge_parameter *parameters,
-                                 size_t parameter_count, char **out) {
+                                 size_t parameter_count, char **out,
+                                 lattice_bridge_query_error *error) {
   lattice_query *query = NULL;
   lattice_txn *txn = NULL;
   lattice_result *result = NULL;
+  if (error) {
+    lattice_bridge_query_error empty = {0};
+    *error = empty;
+  }
   int32_t code = lattice_query_prepare(database, cypher, &query);
   if (code != LATTICE_OK)
     return code;
   if (lattice_query_writes(query)) {
+    /* This path runs the query in a read-only transaction, so a writing query
+     * is refused here rather than by the engine. Say so: the engine's own
+     * message for READ_ONLY is about the database, which is not the problem. */
+    if (error)
+      error->message =
+          strdup("this query writes, and runs through a read-only path");
     lattice_query_free(query);
     return LATTICE_ERROR_READ_ONLY;
   }
@@ -220,6 +250,7 @@ static int32_t match_json_common(lattice_database *database,
                parameter.boolean, parameter.string);
     code = lattice_query_bind(query, parameter.name, &value);
     if (code != LATTICE_OK) {
+      capture_query_error(query, error);
       lattice_query_free(query);
       return code;
     }
@@ -232,6 +263,7 @@ static int32_t match_json_common(lattice_database *database,
       code = lattice_query_execute(query, txn, &result);
   }
   if (code != LATTICE_OK) {
+    capture_query_error(query, error);
     if (result)
       lattice_result_free(result);
     if (txn)
@@ -280,25 +312,26 @@ static int32_t match_json_common(lattice_database *database,
   *out = buffer;
   return LATTICE_OK;
 }
-int32_t
-lattice_bridge_match_json_parameters(lattice_database *database,
-                                     const char *cypher,
-                                     const lattice_bridge_parameter *parameters,
-                                     size_t parameter_count, char **out) {
+int32_t lattice_bridge_match_json_parameters(
+    lattice_database *database, const char *cypher,
+    const lattice_bridge_parameter *parameters, size_t parameter_count,
+    char **out, lattice_bridge_query_error *error) {
   return match_json_common(database, NULL, cypher, parameters, parameter_count,
-                           out);
+                           out, error);
 }
-int32_t
-lattice_bridge_match_json_txn(lattice_database *database, lattice_txn *txn,
-                              const char *cypher,
-                              const lattice_bridge_parameter *parameters,
-                              size_t parameter_count, char **out) {
+int32_t lattice_bridge_match_json_txn(lattice_database *database,
+                                      lattice_txn *txn, const char *cypher,
+                                      const lattice_bridge_parameter *parameters,
+                                      size_t parameter_count, char **out,
+                                      lattice_bridge_query_error *error) {
   return match_json_common(database, txn, cypher, parameters, parameter_count,
-                           out);
+                           out, error);
 }
 int32_t lattice_bridge_match_json(lattice_database *database,
-                                  const char *cypher, char **out) {
-  return lattice_bridge_match_json_parameters(database, cypher, NULL, 0, out);
+                                  const char *cypher, char **out,
+                                  lattice_bridge_query_error *error) {
+  return lattice_bridge_match_json_parameters(database, cypher, NULL, 0, out,
+                                              error);
 }
 void lattice_bridge_free_json(char *json) { free(json); }
 void lattice_bridge_free_buffer(char *buffer) { free(buffer); }
@@ -540,6 +573,18 @@ int32_t lattice_bridge_node_set_vector(lattice_txn *txn, uint64_t node,
                                        const char *key, const float *vector,
                                        uint32_t dimensions) {
   return lattice_node_set_vector(txn, node, key, vector, dimensions);
+}
+int32_t lattice_bridge_node_get_vector(lattice_txn *txn, uint64_t node,
+                                       const char *key, float **vector,
+                                       uint32_t *dimensions_out) {
+  return lattice_node_get_vector(txn, node, key, vector, dimensions_out);
+}
+int32_t lattice_bridge_node_remove_vector(lattice_txn *txn, uint64_t node,
+                                          const char *key) {
+  return lattice_node_remove_vector(txn, node, key);
+}
+void lattice_bridge_free_node_vector(float *vector, uint32_t dimensions) {
+  lattice_free_vector(vector, dimensions);
 }
 int32_t lattice_bridge_vector_search(lattice_database *database,
                                      lattice_txn *txn, const float *vector,
