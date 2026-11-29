@@ -118,6 +118,7 @@ documentation instead and treat this module as the layer underneath.
 - ``EdgeSnapshot``
 - ``JSONValue``
 - ``Database/matchJSON(_:parameters:)``
+- ``Database/matchJSON(_:)``
 - ``Database/nodeTypes()``
 - ``Database/nodeSummaryJSON(_:)``
 
@@ -164,6 +165,7 @@ documentation instead and treat this module as the layer underneath.
 
 - ``Transaction/setVector(_:forKey:onNode:)``
 - ``Database/vectorSearch(_:limit:efSearch:)``
+- ``Cypher/vectors``
 - ``Transaction/vectorSearch(_:limit:efSearch:)``
 - ``VectorMatch``
 - ``Embedding``

@@ -13,10 +13,10 @@ import LatticeBridge
 /// can write is refused before it runs.
 func executeMatch(
   database: OpaquePointer?, transaction borrowed: OpaquePointer?, cypher: String,
-  parameters: [String: Value]
+  parameters: [String: Value], vectors: [String: [Float]] = [:]
 ) throws -> [Row] {
-  var strings = CStringStore()
-  defer { strings.deallocate() }
+  var store = ParameterStore()
+  defer { store.deallocate() }
 
   var query: OpaquePointer?
   try check(cypher.withCString { lattice_query_prepare(database, $0, &query).rawValue })
@@ -32,9 +32,17 @@ func executeMatch(
   }
 
   for (name, value) in parameters.sorted(by: { $0.key < $1.key }) {
-    var native = strings.value(for: value)
-    let code = strings.cString(name).withMemoryRebound(to: CChar.self, capacity: 1) {
+    var native = store.value(for: value)
+    let code = store.cString(name).withMemoryRebound(to: CChar.self, capacity: 1) {
       lattice_query_bind(query, $0, &native).rawValue
+    }
+    if code != 0 { throw queryError(code, query: query) }
+  }
+
+  for (name, vector) in vectors.sorted(by: { $0.key < $1.key }) {
+    let buffer = store.floats(vector)
+    let code = store.cString(name).withMemoryRebound(to: CChar.self, capacity: 1) {
+      lattice_query_bind_vector(query, $0, buffer, UInt32(vector.count)).rawValue
     }
     if code != 0 { throw queryError(code, query: query) }
   }
@@ -101,13 +109,13 @@ private func queryError(
       location: location))
 }
 
-/// C strings that outlive the call that needs them.
+/// Parameter buffers that outlive the call that needs them.
 ///
-/// A bound parameter's string has to stay put from the bind until the query is
+/// A bound parameter's bytes have to stay put from the bind until the query is
 /// executed, which rules out `withCString`'s scope. Holding the allocations in
 /// one place keeps that flat, where nesting a `withCString` per parameter
 /// needed recursion.
-private struct CStringStore {
+private struct ParameterStore {
   private var allocations: [UnsafeMutableRawPointer] = []
 
   /// A null-terminated copy of `string`, owned by this store.
@@ -118,6 +126,15 @@ private struct CStringStore {
     let raw = UnsafeMutableRawPointer(buffer.baseAddress!)
     allocations.append(raw)
     return raw
+  }
+
+  /// A copy of `vector`, owned by this store.
+  mutating func floats(_ vector: [Float]) -> UnsafePointer<Float> {
+    let buffer = UnsafeMutableBufferPointer<Float>.allocate(capacity: max(1, vector.count))
+    _ = buffer.update(fromContentsOf: vector)
+    let base = buffer.baseAddress!
+    allocations.append(UnsafeMutableRawPointer(base))
+    return UnsafePointer(base)
   }
 
   /// `value` as a native value, with any string it carries owned by this store.

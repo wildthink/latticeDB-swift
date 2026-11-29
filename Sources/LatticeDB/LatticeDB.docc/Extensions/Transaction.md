@@ -70,6 +70,7 @@ modeled ``NodeType``, ``EdgeType``, and ``PropertyKey`` values described in
 - ``match(_:)``
 - ``match(_:as:)``
 - ``matchJSON(_:parameters:)``
+- ``matchJSON(_:)``
 
 ### Valid Time
 

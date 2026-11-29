@@ -34,6 +34,13 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
   /// The parameters bound to the query, keyed without the `$` prefix.
   public private(set) var parameters: [String: Value]
 
+  /// The vector parameters bound to the query, keyed without the `$` prefix.
+  ///
+  /// A vector is bound separately because it is not a stored scalar: ``Value``
+  /// is what a node or edge property can hold, and a property cannot hold a
+  /// vector. Interpolate one with `\(vector:)`.
+  public private(set) var vectors: [String: [Float]]
+
   /// The generated parameter names, in the order they were interpolated.
   private var generatedNames: [String]
 
@@ -43,9 +50,12 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
   /// Creates a query from text and explicit parameters.
   ///
   /// The text is used exactly as written; no validation or escaping happens.
-  public init(text: String, parameters: [String: Value] = [:]) {
+  public init(
+    text: String, parameters: [String: Value] = [:], vectors: [String: [Float]] = [:]
+  ) {
     self.text = text
     self.parameters = parameters
+    self.vectors = vectors
     self.generatedNames = []
     self.deferredError = nil
   }
@@ -55,6 +65,7 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
   public init(stringInterpolation: StringInterpolation) {
     self.text = stringInterpolation.text
     self.parameters = stringInterpolation.parameters
+    self.vectors = stringInterpolation.vectors
     self.generatedNames = stringInterpolation.generatedNames
     self.deferredError = stringInterpolation.error
   }
@@ -75,6 +86,7 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
   public struct StringInterpolation: StringInterpolationProtocol {
     fileprivate var text = ""
     fileprivate var parameters: [String: Value] = [:]
+    fileprivate var vectors: [String: [Float]] = [:]
     fileprivate var generatedNames: [String] = []
     fileprivate var error: CypherError?
     private var reserved: Set<String> = []
@@ -93,6 +105,26 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
 
     /// Binds a stored scalar as a query parameter.
     public mutating func appendInterpolation(_ value: Value) { bind(value) }
+
+    /// Binds a vector as a query parameter, for the `<=>` distance operator.
+    ///
+    /// ```swift
+    /// let rows = try database.match(
+    ///   """
+    ///   MATCH (p:Person)
+    ///   RETURN p.name AS name, p.embedding <=> \(vector: query) AS distance
+    ///   ORDER BY distance
+    ///   """)
+    /// ```
+    ///
+    /// It binds as a vector rather than as a list of numbers, which is what
+    /// the operator needs.
+    public mutating func appendInterpolation(vector: [Float]) {
+      let name = nextParameterName()
+      vectors[name] = vector
+      generatedNames.append(name)
+      text += "$\(name)"
+    }
 
     /// Splices a validated node label.
     public mutating func appendInterpolation(_ type: NodeType) {
@@ -133,7 +165,7 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
       }
       for (name, value) in fragment.parameters.sorted(by: { $0.key < $1.key }) {
         guard let target = renamed[name] else {
-          if parameters[name] != nil {
+          if parameters[name] != nil || vectors[name] != nil {
             error = error ?? .duplicateParameter(name)
             continue
           }
@@ -141,6 +173,17 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
           continue
         }
         parameters[target] = value
+      }
+      for (name, vector) in fragment.vectors.sorted(by: { $0.key < $1.key }) {
+        guard let target = renamed[name] else {
+          if parameters[name] != nil || vectors[name] != nil {
+            error = error ?? .duplicateParameter(name)
+            continue
+          }
+          vectors[name] = vector
+          continue
+        }
+        vectors[target] = vector
       }
       text += Cypher.rename(parameters: renamed, in: fragment.text)
       error = error ?? fragment.deferredError
@@ -165,7 +208,7 @@ public struct Cypher: Sendable, ExpressibleByStringInterpolation, CustomStringCo
       while true {
         let name = "p\(counter)"
         counter += 1
-        if parameters[name] == nil, !reserved.contains(name) {
+        if parameters[name] == nil, vectors[name] == nil, !reserved.contains(name) {
           reserved.insert(name)
           return name
         }

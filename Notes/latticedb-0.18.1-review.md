@@ -1,13 +1,14 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.2, §3.3, §4.1 and §4.2 are
+**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.2, §3.3, §3.4, §4.1 and §4.2 are
 **fixed** (see the note under each), and §4.1 took one bullet of §4.3 with it.
-Still open: §1.3, §3.4, the rest of §4.3, and one new item raised under §3.3.
+§3.4's first bullet was **measured and dropped** rather than built. Still open:
+§1.3, the rest of §4.3, and one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 93/93 and 155/155 green,
-`swift build` clean.
+caused by the version bump. **After the fixes:** 99/99 and 155/155 green,
+`swift build` and `make docs` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
 *behavioral* and already break this package; the rest is new surface the Swift
@@ -383,7 +384,7 @@ query API able to mutate. The bridge does not currently know whether a borrowed
 transaction is read-write, so this needs either a flag passed down or the
 cursor rework in §4.1.
 
-### 3.4 `lattice_batch_insert` and vector parameters
+### 3.4 `lattice_batch_insert` and vector parameters — FIXED
 
 - `lattice_batch_insert` creates many labeled nodes with vectors in one call.
   `Ingest.write(_ evidence:)`/`write(_ assertion:)`
@@ -394,6 +395,72 @@ cursor rework in §4.1.
   Cypher query cannot bind a vector parameter and the `<=>` operator is
   unreachable from the typed query API. That is the gap that makes 3.1's
   `vector_metric` worth less than it looks.
+
+**Batch insert: measured, and not built.** This note asked for the measurement
+first, and the measurement says no. `Transaction.createNodes(_:)` over
+`lattice_batch_insert` was written, run against the loop it would replace
+(`createNode` + `setVector` per node, one write transaction either way, 8
+dimensions), and then deleted:
+
+| nodes | one call each | `lattice_batch_insert` |
+| --- | --- | --- |
+| 100 | 11.4 ms | 11.1 ms |
+| 1 000 | 270 ms | 278 ms |
+| 10 000 | 2.394 s | 2.397 s |
+
+There is no win at any size, because the cost is not per-call overhead: it is
+the HNSW insertion each vector pays regardless, and `lattice_batch_insert`
+performs exactly as many of those as the loop does.
+
+The proposed consumer settles it independently. `Ingest.write(_ evidence:)` sets
+seven to ten properties per node and its vector is *optional*
+(`guard let vector = vectors[text] else { return }`), while
+`lattice_node_with_vector` carries only a label and a vector — one per node,
+mandatory, and no properties. Routing it through batch insert would keep every
+property call, and could not carry a node that has no embedding at all. So the
+call cannot serve the one consumer that motivated it, and a public API that
+reads as a bulk fast path while being neither faster nor able to set a property
+would be worse than its absence. If a future consumer does create many
+vector-only nodes, the measurement above is the thing to re-run, not a reason to
+assume a win.
+
+**Vector parameters: fixed.** `Value` deliberately did *not* gain a vector case:
+it is the type a node or edge *property* holds, and a property cannot hold a
+vector, so a `.vector` case would be a value `setProperty` must reject at
+runtime. A vector binds alongside the scalars instead.
+
+- `Cypher` gained `public private(set) var vectors: [String: [Float]]`, an
+  `init(text:parameters:vectors:)`, and the interpolation `\(vector:)`. Both
+  kinds draw from the same name counter, so `$p0`/`$p1` stay unambiguous, and
+  splicing a fragment renumbers its vector parameters exactly as it renumbers
+  its scalar ones.
+- `executeMatch` binds them with `lattice_query_bind_vector` after the scalars.
+  `CStringStore` became `ParameterStore` and gained `floats(_:)`, because a
+  bound vector has to stay put from the bind until the execute just as a bound
+  string does.
+- `Database.matchJSON(_:)` and `Transaction.matchJSON(_:)` are new overloads
+  taking a `Cypher`. The existing `matchJSON(_:parameters:)` takes a raw string
+  and `[String: Value]`, so it had no spelling for a vector; rather than add a
+  `vectors:` argument to it — which would have renamed the symbol and broken
+  every doc link to it — the `Cypher` overload carries them, and it fills a hole
+  the JSON path had anyway.
+
+Verified against the engine: `<=>` works as a returned column, inside `WHERE`,
+and in a transaction that can see its own uncommitted vectors. A query vector of
+the wrong width is **not** refused — `<=>` evaluates to NULL and the rows still
+come back — which is worth knowing and is pinned by a test.
+
+New tests in `Tests/LatticeDBTests/VectorParameterTests.swift` (6):
+`anInterpolatedVectorBindsToTheDistanceOperator`,
+`aVectorParameterIsBoundSeparatelyFromTheScalarOnes` (the numbering),
+`aVectorParameterWorksInAPredicate`,
+`aVectorParameterReachesTheJSONPathAndATransaction`,
+`aSplicedFragmentKeepsItsVectorParameter`, and
+`aVectorParameterOfTheWrongWidthYieldsNoDistance`.
+
+<doc:SearchingAndRanking> gained a "Distances inside a query" section, which
+also records that this path is exact and compares every node the rest of the
+pattern matched, where `vectorSearch` walks the HNSW graph.
 
 ---
 
@@ -586,8 +653,9 @@ added is now `utf8.count` at the call site.
 7. ~~**2.2** (one header), **4.2** (collapse forwarders)~~ — done.
 8. ~~**3.2** (checkpoints)~~ — done, and it took the changefeed status with it,
    which is what finally made §3.1's retention option testable.
+9. ~~**3.4** (batch insert and vector parameters)~~ — vector parameters done;
+   batch insert measured, found to win nothing, and dropped.
 
-What is left, in the order it is worth doing: **3.4** (batch insert and vector
-parameters), **1.3** (a schema `allowsNull` check), the remaining **4.3**
-bullets, and the §3.3 item about running a writing query in a borrowed write
-transaction.
+What is left, in the order it is worth doing: **1.3** (a schema `allowsNull`
+check), the remaining **4.3** bullets, and the §3.3 item about running a writing
+query in a borrowed write transaction.

@@ -10,14 +10,25 @@ extension Database {
     try match(cypher, parameters: parameters).jsonText
   }
 
+  /// Runs a ``Cypher`` query and returns its rows as JSON.
+  ///
+  /// This is ``matchJSON(_:parameters:)`` for a query that binds its own
+  /// parameters, and the only JSON spelling that can carry a vector parameter.
+  public func matchJSON(_ cypher: Cypher) throws -> String {
+    try match(cypher).jsonText
+  }
+
   /// Executes a read-only native Cypher query and returns its rows.
   ///
   /// This is the path every other query method takes; ``matchJSON(_:parameters:)``
   /// serializes what this returns.
-  func match(_ cypher: String, parameters: [String: Value] = [:]) throws -> [Row] {
+  func match(
+    _ cypher: String, parameters: [String: Value] = [:], vectors: [String: [Float]] = [:]
+  ) throws -> [Row] {
     guard let handle else { throw LatticeError.transactionClosed }
     return try executeMatch(
-      database: handle, transaction: nil, cypher: cypher, parameters: parameters)
+      database: handle, transaction: nil, cypher: cypher, parameters: parameters,
+      vectors: vectors)
   }
 
   /// Returns the distinct labels currently assigned to at least one node.

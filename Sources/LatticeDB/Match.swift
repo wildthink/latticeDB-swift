@@ -15,7 +15,8 @@ extension Database {
   /// uncommitted writes of an enclosing ``Database/write(_:)`` block. Queries
   /// that write are refused before they run.
   public func match(_ cypher: Cypher) throws -> [Row] {
-    try match(cypher.validated().text, parameters: cypher.parameters)
+    let cypher = try cypher.validated()
+    return try match(cypher.text, parameters: cypher.parameters, vectors: cypher.vectors)
   }
 
   /// Runs a read-only native query and decodes each row.
@@ -126,16 +127,26 @@ extension Transaction {
   }
 
   /// Runs a read-only native query inside this transaction and returns its rows.
-  func match(_ cypher: String, parameters: [String: Value] = [:]) throws -> [Row] {
+  func match(
+    _ cypher: String, parameters: [String: Value] = [:], vectors: [String: [Float]] = [:]
+  ) throws -> [Row] {
     try withHandle { handle in
       try executeMatch(
-        database: database, transaction: handle, cypher: cypher, parameters: parameters)
+        database: database, transaction: handle, cypher: cypher, parameters: parameters,
+        vectors: vectors)
     }
+  }
+
+  /// Runs a ``Cypher`` query inside this transaction and returns its rows as
+  /// JSON.
+  public func matchJSON(_ cypher: Cypher) throws -> String {
+    try match(cypher).jsonText
   }
 
   /// Runs a read-only native query inside this transaction and returns its rows.
   public func match(_ cypher: Cypher) throws -> [Row] {
-    try match(cypher.validated().text, parameters: cypher.parameters)
+    let cypher = try cypher.validated()
+    return try match(cypher.text, parameters: cypher.parameters, vectors: cypher.vectors)
   }
 
   /// Runs a read-only native query inside this transaction and decodes each row.

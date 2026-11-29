@@ -98,6 +98,32 @@ let neighbors = try database.vectorSearch(queryEmbedding, limit: 10)
 comparing every stored vector, and `efSearch` sets how widely it walks. Raising
 it improves recall at the cost of latency; `0` takes the engine default.
 
+### Distances inside a query
+
+``Database/vectorSearch(_:limit:efSearch:)`` ranks whole nodes. To use a
+distance in a query — alongside other predicates, or as a returned column —
+bind the query vector with `\(vector:)` and compare with Cypher's `<=>`:
+
+```swift
+let rows = try database.match(
+  """
+  MATCH (a:Article) WHERE a.year = \(2026)
+  RETURN a.title AS title, a.embedding <=> \(vector: queryEmbedding) AS distance
+  ORDER BY distance
+  """)
+```
+
+`\(vector:)` binds a native vector parameter rather than a list of numbers,
+which is what `<=>` needs; a vector is bound separately from the scalars
+because ``Value`` is what a *property* can hold and a property cannot hold a
+vector. Both kinds number from the same counter, so the generated `$p0`, `$p1`
+stay unambiguous.
+
+Unlike ``Database/vectorSearch(_:limit:efSearch:)``, this compares every node
+the rest of the pattern matched rather than walking the HNSW graph: it is exact,
+and it costs more the more nodes reach it. A query vector of the wrong width is
+not an error — `<=>` evaluates to NULL and the rows still come back.
+
 ## Embeddings
 
 Any vector works, from any source, so long as its width matches the database.
@@ -163,3 +189,4 @@ Cypher pattern.
 - <doc:DurableStreams>
 - ``Database/fullTextSearch(_:label:property:limit:fuzzy:)``
 - ``Database/vectorSearch(_:limit:efSearch:)``
+- ``Cypher/vectors``

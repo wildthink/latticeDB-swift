@@ -37,6 +37,7 @@ own transactions internally.
 - ``matchScalar(_:as:)``
 - ``matchCount(_:)``
 - ``matchJSON(_:parameters:)``
+- ``matchJSON(_:)``
 - ``nodeTypes()``
 - ``nodeSummaryJSON(_:)``
 
