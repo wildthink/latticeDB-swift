@@ -23,7 +23,7 @@ public enum Embedding {
     var vector: UnsafeMutablePointer<Float>?
     var produced: UInt32 = 0
     try text.withCString {
-      try check(lattice_bridge_hash_embed($0, dimensions, &vector, &produced))
+      try check(lattice_hash_embed($0, text.utf8.count, dimensions, &vector, &produced))
     }
     return consume(vector, produced)
   }
@@ -82,9 +82,14 @@ public final class EmbeddingClient {
     try configuration.endpoint.withCString { endpoint in
       try configuration.model.withCString { model in
         try withOptionalCString(configuration.apiKey) { apiKey in
-          try check(
-            lattice_bridge_embedding_client_create(
-              endpoint, model, configuration.apiFormat.rawValue, apiKey, milliseconds, &result))
+          var native = lattice_embedding_config()
+          native.endpoint = endpoint
+          native.model = model
+          native.api_format = lattice_embedding_api_format(
+            rawValue: UInt32(configuration.apiFormat.rawValue))
+          native.api_key = apiKey
+          native.timeout_ms = milliseconds
+          try check(lattice_embedding_client_create(&native, &result))
         }
       }
     }
@@ -92,7 +97,7 @@ public final class EmbeddingClient {
   }
 
   deinit {
-    if let handle { lattice_bridge_embedding_client_free(handle) }
+    if let handle { lattice_embedding_client_free(handle) }
   }
 
   /// Returns the embedding the service produces for `text`.
@@ -101,7 +106,7 @@ public final class EmbeddingClient {
     var vector: UnsafeMutablePointer<Float>?
     var dimensions: UInt32 = 0
     try text.withCString {
-      try check(lattice_bridge_embedding_client_embed(handle, $0, &vector, &dimensions))
+      try check(lattice_embedding_client_embed(handle, $0, text.utf8.count, &vector, &dimensions))
     }
     return consume(vector, dimensions)
   }
@@ -110,7 +115,7 @@ public final class EmbeddingClient {
 /// Copies a native vector into Swift and releases the native allocation.
 private func consume(_ vector: UnsafeMutablePointer<Float>?, _ dimensions: UInt32) -> [Float] {
   guard let vector else { return [] }
-  defer { lattice_bridge_free_vector(vector, dimensions) }
+  defer { lattice_hash_embed_free(vector, dimensions) }
   return Array(UnsafeBufferPointer(start: vector, count: Int(dimensions)))
 }
 

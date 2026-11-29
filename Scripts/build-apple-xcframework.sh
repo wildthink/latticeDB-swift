@@ -35,6 +35,6 @@ xcodebuild -create-xcframework \
 ZIG="$zig" bash "$package_dir/Scripts/write-native-provenance.sh" \
   "$source_dir" \
   "$package_dir/Artifacts/Lattice.xcframework" \
-  "$package_dir/Sources/CLattice/include/lattice.h" \
+  "$package_dir/Sources/CLatticeApple/include/lattice.h" \
   "macos-static-xcframework" \
   "aarch64-macos,x86_64-macos"

@@ -30,7 +30,7 @@ help:
 	@printf '%s\n' 'make native LATTICE_SOURCE=/path/to/latticedb  Build from an existing upstream checkout'
 	@printf '%s\n' 'make native ZIG=/path/to/zig                  Build with a specific Zig toolchain'
 	@printf '%s\n' 'make verify-native                           Verify the pinned source revision and vendored header'
-	@printf '%s\n' 'make sync-native-header                      Sync both C headers from the pinned upstream source'
+	@printf '%s\n' 'make sync-native-header                      Sync the vendored C header from the pinned upstream source'
 	@printf '%s\n' 'make check-upstream                          Check upstream releases without changing the lock'
 	@printf '%s\n' 'make update-native VERSION=0.12.0            Update the pinned source, headers, and Swift version; review and test before committing'
 	@printf '%s\n' 'make native-apple                            Build the macOS static XCFramework'
@@ -55,7 +55,7 @@ $(LATTICE_SOURCE)/build.zig:
 	@test -f "$(LATTICE_SOURCE)/build.zig" || (printf '%s\n' 'LATTICE_SOURCE must point to an upstream latticedb checkout.' >&2; exit 2)
 
 verify-native: $(LATTICE_SOURCE)/build.zig
-	bash Scripts/verify-lattice-source.sh "$(LATTICE_SOURCE)" "$(LATTICE_UPSTREAM_VERSION)" "$(LATTICE_UPSTREAM_REVISION)" Sources/CLattice/include/lattice.h Sources/CLatticeApple/include/lattice.h
+	bash Scripts/verify-lattice-source.sh "$(LATTICE_SOURCE)" "$(LATTICE_UPSTREAM_VERSION)" "$(LATTICE_UPSTREAM_REVISION)" Sources/CLatticeApple/include/lattice.h
 
 sync-native-header: $(LATTICE_SOURCE)/build.zig
 	bash Scripts/sync-lattice-header.sh "$(LATTICE_SOURCE)" "$(CURDIR)"
@@ -76,7 +76,7 @@ native-apple: verify-native
 native-linux: verify-native
 	@mkdir -p "$(LATTICE_LINUX_PREFIX)" "$(ZIG_GLOBAL_CACHE_DIR)"
 	zig="$$(Scripts/resolve-zig.sh "$(LATTICE_SOURCE)")" && cd "$(LATTICE_SOURCE)" && ZIG_GLOBAL_CACHE_DIR="$(ZIG_GLOBAL_CACHE_DIR)" "$$zig" build -Doptimize=ReleaseSafe $(ZIG_TARGET_ARGS) --prefix "$(LATTICE_LINUX_PREFIX)"
-	bash Scripts/write-native-provenance.sh "$(LATTICE_SOURCE)" "$(LATTICE_LINUX_PREFIX)" Sources/CLattice/include/lattice.h "linux-shared-library" "$(if $(LATTICE_ZIG_TARGET),$(LATTICE_ZIG_TARGET),native)"
+	bash Scripts/write-native-provenance.sh "$(LATTICE_SOURCE)" "$(LATTICE_LINUX_PREFIX)" Sources/CLatticeApple/include/lattice.h "linux-shared-library" "$(if $(LATTICE_ZIG_TARGET),$(LATTICE_ZIG_TARGET),native)"
 
 build: native resolve
 	$(SWIFT_NATIVE_ENV) swift build

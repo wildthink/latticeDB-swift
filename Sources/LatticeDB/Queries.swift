@@ -31,22 +31,22 @@ extension Database {
 
   /// Creates an equality index for `property` on nodes with `label`.
   public func createNodeIndex(label: String, property: String) throws {
-    try index(label, property, create: true, operation: lattice_bridge_node_index)
+    try index(label, property, lattice_node_property_index_create)
   }
 
   /// Drops an equality index for `property` on nodes with `label`.
   public func dropNodeIndex(label: String, property: String) throws {
-    try index(label, property, create: false, operation: lattice_bridge_node_index)
+    try index(label, property, lattice_node_property_index_drop)
   }
 
   /// Creates an equality index for `property` on edges with `type`.
   public func createEdgeIndex(type: String, property: String) throws {
-    try index(type, property, create: true, operation: lattice_bridge_edge_index)
+    try index(type, property, lattice_edge_property_index_create)
   }
 
   /// Drops an equality index for `property` on edges with `type`.
   public func dropEdgeIndex(type: String, property: String) throws {
-    try index(type, property, create: false, operation: lattice_bridge_edge_index)
+    try index(type, property, lattice_edge_property_index_drop)
   }
 
   /// Returns a JSON object containing a node's labels and incoming/outgoing edges.
@@ -63,12 +63,12 @@ extension Database {
   }
 
   private func index(
-    _ kind: String, _ property: String, create: Bool,
-    operation: (OpaquePointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, Bool) -> Int32
+    _ kind: String, _ property: String,
+    _ operation: (OpaquePointer?, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> lattice_error
   ) throws {
     guard let handle else { throw LatticeError.transactionClosed }
     let code = kind.withCString { kind in
-      property.withCString { property in operation(handle, kind, property, create) }
+      property.withCString { property in operation(handle, kind, property) }
     }
     try check(code)
   }
@@ -80,8 +80,8 @@ extension Transaction {
     try withHandle { handle in
       var ids: UnsafeMutablePointer<UInt64>?
       var count = 0
-      try check(lattice_bridge_all_node_ids(handle, &ids, &count))
-      defer { if let ids { lattice_bridge_free_node_ids(ids, count) } }
+      try check(lattice_get_all_nodes_txn(handle, &ids, &count))
+      defer { if let ids { lattice_free_node_ids(ids, count) } }
       return ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
     }
   }

@@ -3,46 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-int32_t lattice_bridge_close(lattice_database *db) { return lattice_close(db); }
-int32_t lattice_bridge_begin(lattice_database *db, bool writable,
-                             lattice_txn **out) {
-  return lattice_begin(
-      db, writable ? LATTICE_TXN_READ_WRITE : LATTICE_TXN_READ_ONLY, out);
-}
-int32_t lattice_bridge_commit(lattice_txn *txn) { return lattice_commit(txn); }
-int32_t lattice_bridge_rollback(lattice_txn *txn) {
-  return lattice_rollback(txn);
-}
-int32_t lattice_bridge_node_create(lattice_txn *txn, const char *label,
-                                   uint64_t *out) {
-  return lattice_node_create(txn, label, out);
-}
-int32_t lattice_bridge_edge_create(lattice_txn *txn, uint64_t source,
-                                   uint64_t target, const char *type,
-                                   uint64_t *out) {
-  return lattice_edge_create(txn, source, target, type, out);
-}
-int32_t lattice_bridge_node_delete(lattice_txn *txn, uint64_t node) {
-  return lattice_node_delete(txn, node);
-}
-int32_t lattice_bridge_node_detach_delete(lattice_txn *txn, uint64_t node) {
-  return lattice_node_detach_delete(txn, node);
-}
-int32_t lattice_bridge_node_exists(lattice_txn *txn, uint64_t node, bool *out) {
-  return lattice_node_exists(txn, node, out);
-}
-int32_t lattice_bridge_node_add_label(lattice_txn *txn, uint64_t node,
-                                      const char *label) {
-  return lattice_node_add_label(txn, node, label);
-}
-int32_t lattice_bridge_node_remove_label(lattice_txn *txn, uint64_t node,
-                                         const char *label) {
-  return lattice_node_remove_label(txn, node, label);
-}
-int32_t lattice_bridge_edge_delete(lattice_txn *txn, uint64_t source,
-                                   uint64_t target, const char *type) {
-  return lattice_edge_delete(txn, source, target, type);
-}
 static lattice_value scalar(int32_t type, int64_t integer, double real,
                             bool boolean, const char *string) {
   lattice_value value = {0};
@@ -73,22 +33,6 @@ int32_t lattice_bridge_edge_set_scalar(lattice_txn *txn, uint64_t edge,
   lattice_value value = scalar(type, integer, real, boolean, string);
   return lattice_edge_set_property(txn, edge, key, &value);
 }
-int32_t lattice_bridge_nodes_with_label(lattice_txn *txn, const char *label,
-                                        uint64_t **ids, size_t *count) {
-  return lattice_get_nodes_by_label_txn(txn, label, strlen(label), ids, count);
-}
-int32_t lattice_bridge_all_node_ids(lattice_txn *txn, uint64_t **ids,
-                                    size_t *count) {
-  return lattice_get_all_nodes_txn(txn, ids, count);
-}
-void lattice_bridge_free_node_ids(uint64_t *ids, size_t count) {
-  lattice_free_node_ids(ids, count);
-}
-int32_t lattice_bridge_node_labels(lattice_txn *txn, uint64_t node,
-                                   char **labels) {
-  return lattice_node_get_labels(txn, node, labels);
-}
-void lattice_bridge_free_string(char *string) { lattice_free_string(string); }
 static void json_string(FILE *stream, const char *string, size_t length) {
   fputc('"', stream);
   for (size_t i = 0; i < length; i++) {
@@ -272,10 +216,6 @@ int32_t lattice_bridge_edge_property(lattice_txn *txn, uint64_t edge,
   lattice_value_free(&value);
   return code;
 }
-int32_t lattice_bridge_edge_remove_property(lattice_txn *txn, uint64_t edge,
-                                            const char *key) {
-  return lattice_edge_remove_property(txn, edge, key);
-}
 int32_t lattice_bridge_nodes_find_by_property(
     lattice_txn *txn, const char *label, const char *property, int32_t type,
     int64_t integer, double real, bool boolean, const char *string,
@@ -333,30 +273,6 @@ int32_t lattice_bridge_edges_json(lattice_txn *txn, uint64_t node,
   lattice_edge_result_free(result);
   *out = buffer;
   return LATTICE_OK;
-}
-int32_t lattice_bridge_node_index(lattice_database *database, const char *label,
-                                  const char *property, bool create) {
-  return create ? lattice_node_property_index_create(database, label, property)
-                : lattice_node_property_index_drop(database, label, property);
-}
-int32_t lattice_bridge_edge_index(lattice_database *database, const char *type,
-                                  const char *property, bool create) {
-  return create ? lattice_edge_property_index_create(database, type, property)
-                : lattice_edge_property_index_drop(database, type, property);
-}
-int32_t lattice_bridge_fts_index(lattice_database *database, const char *name,
-                                 const char *property, bool create, bool node) {
-  if (node)
-    return create ? lattice_node_fts_index_create(database, name, property)
-                  : lattice_node_fts_index_drop(database, name, property);
-  return create ? lattice_edge_fts_index_create(database, name, property)
-                : lattice_edge_fts_index_drop(database, name, property);
-}
-int32_t lattice_bridge_fts_index_exists(lattice_database *database,
-                                        const char *name, const char *property,
-                                        bool node, bool *out) {
-  return node ? lattice_node_fts_index_exists(database, name, property, out)
-              : lattice_edge_fts_index_exists(database, name, property, out);
 }
 /* Copies (id, score) pairs out of a result set so the caller never holds a
    native result handle. Frees the result either way. */
@@ -427,23 +343,6 @@ int32_t lattice_bridge_fts_search(lattice_database *database, lattice_txn *txn,
   lattice_fts_result_free(result);
   return code;
 }
-int32_t lattice_bridge_node_set_vector(lattice_txn *txn, uint64_t node,
-                                       const char *key, const float *vector,
-                                       uint32_t dimensions) {
-  return lattice_node_set_vector(txn, node, key, vector, dimensions);
-}
-int32_t lattice_bridge_node_get_vector(lattice_txn *txn, uint64_t node,
-                                       const char *key, float **vector,
-                                       uint32_t *dimensions_out) {
-  return lattice_node_get_vector(txn, node, key, vector, dimensions_out);
-}
-int32_t lattice_bridge_node_remove_vector(lattice_txn *txn, uint64_t node,
-                                          const char *key) {
-  return lattice_node_remove_vector(txn, node, key);
-}
-void lattice_bridge_free_node_vector(float *vector, uint32_t dimensions) {
-  lattice_free_vector(vector, dimensions);
-}
 int32_t lattice_bridge_vector_search(lattice_database *database,
                                      lattice_txn *txn, const float *vector,
                                      uint32_t dimensions, uint32_t k,
@@ -467,35 +366,6 @@ void lattice_bridge_free_matches(uint64_t *ids, float *scores, size_t count) {
   free(ids);
   free(scores);
 }
-int32_t lattice_bridge_hash_embed(const char *text, uint16_t dimensions,
-                                  float **vector, uint32_t *dimensions_out) {
-  return lattice_hash_embed(text, strlen(text), dimensions, vector,
-                            dimensions_out);
-}
-void lattice_bridge_free_vector(float *vector, uint32_t dimensions) {
-  lattice_hash_embed_free(vector, dimensions);
-}
-int32_t lattice_bridge_embedding_client_create(
-    const char *endpoint, const char *model, int32_t api_format,
-    const char *api_key, uint32_t timeout_ms,
-    lattice_embedding_client **out) {
-  lattice_embedding_config config = {0};
-  config.endpoint = endpoint;
-  config.model = model;
-  config.api_format = (lattice_embedding_api_format)api_format;
-  config.api_key = api_key;
-  config.timeout_ms = timeout_ms;
-  return lattice_embedding_client_create(&config, out);
-}
-int32_t lattice_bridge_embedding_client_embed(lattice_embedding_client *client,
-                                              const char *text, float **vector,
-                                              uint32_t *dimensions) {
-  return lattice_embedding_client_embed(client, text, strlen(text), vector,
-                                        dimensions);
-}
-void lattice_bridge_embedding_client_free(lattice_embedding_client *client) {
-  lattice_embedding_client_free(client);
-}
 int32_t lattice_bridge_stream_publish(lattice_txn *txn, const char *stream,
                                       const char *kind, int32_t type,
                                       int64_t integer, double real,
@@ -505,18 +375,6 @@ int32_t lattice_bridge_stream_publish(lattice_txn *txn, const char *stream,
   return lattice_stream_publish_get_sequence(
       txn, stream, strlen(stream), kind, kind ? strlen(kind) : 0, &payload,
       sequence);
-}
-int32_t lattice_bridge_stream_read(lattice_database *database,
-                                   const char *stream, uint64_t after,
-                                   size_t limit, uint32_t timeout_ms,
-                                   lattice_stream_batch **batch,
-                                   size_t *count) {
-  int32_t code = lattice_stream_read(database, stream, strlen(stream), after,
-                                     limit, timeout_ms, batch);
-  if (code != LATTICE_OK)
-    return code;
-  *count = lattice_stream_batch_count(*batch);
-  return LATTICE_OK;
 }
 int32_t lattice_bridge_stream_batch_get(lattice_stream_batch *batch,
                                         size_t index, uint64_t *sequence,
@@ -547,29 +405,4 @@ int32_t lattice_bridge_stream_batch_get(lattice_stream_batch *batch,
   }
   *kind_out = copy;
   return LATTICE_OK;
-}
-void lattice_bridge_stream_batch_free(lattice_stream_batch *batch) {
-  lattice_stream_batch_free(batch);
-}
-int32_t lattice_bridge_stream_offset(lattice_database *database,
-                                     const char *stream, const char *consumer,
-                                     bool *exists, uint64_t *sequence) {
-  return lattice_stream_get_offset(database, stream, strlen(stream), consumer,
-                                   strlen(consumer), exists, sequence);
-}
-int32_t lattice_bridge_stream_last_sequence(lattice_database *database,
-                                            const char *stream,
-                                            uint64_t *out) {
-  return lattice_stream_get_last_sequence(database, stream, strlen(stream),
-                                          out);
-}
-int32_t lattice_bridge_stream_set_offset(lattice_txn *txn, const char *stream,
-                                         const char *consumer,
-                                         uint64_t sequence) {
-  return lattice_stream_set_offset(txn, stream, strlen(stream), consumer,
-                                   strlen(consumer), sequence);
-}
-int32_t lattice_bridge_stream_trim(lattice_txn *txn, const char *stream,
-                                   uint64_t through) {
-  return lattice_stream_trim(txn, stream, strlen(stream), through);
 }

@@ -37,7 +37,7 @@ extension Transaction {
       try key.withCString { key in
         try vector.withUnsafeBufferPointer { buffer in
           try check(
-            lattice_bridge_node_set_vector(
+            lattice_node_set_vector(
               handle, node, key, buffer.baseAddress, UInt32(vector.count)))
         }
       }
@@ -64,10 +64,10 @@ extension Transaction {
       var buffer: UnsafeMutablePointer<Float>?
       var dimensions: UInt32 = 0
       try key.withCString {
-        try check(lattice_bridge_node_get_vector(handle, node, $0, &buffer, &dimensions))
+        try check(lattice_node_get_vector(handle, node, $0, &buffer, &dimensions))
       }
       guard let buffer else { return nil }
-      defer { lattice_bridge_free_node_vector(buffer, dimensions) }
+      defer { lattice_free_vector(buffer, dimensions) }
       guard dimensions > 0 else { return nil }
       return Array(UnsafeBufferPointer(start: buffer, count: Int(dimensions)))
     }
@@ -83,7 +83,7 @@ extension Transaction {
   public func removeVector(forKey key: String, onNode node: NodeID) throws {
     try withHandle { handle in
       try key.withCString {
-        try check(lattice_bridge_node_remove_vector(handle, node, $0))
+        try check(lattice_node_remove_vector(handle, node, $0))
       }
     }
   }

@@ -99,7 +99,11 @@ extension Database {
     guard let handle else { throw LatticeError.transactionClosed }
     try name.withCString { name in
       try property.withCString { property in
-        try check(lattice_bridge_fts_index(handle, name, property, create, node))
+        let operation =
+          node
+          ? (create ? lattice_node_fts_index_create : lattice_node_fts_index_drop)
+          : (create ? lattice_edge_fts_index_create : lattice_edge_fts_index_drop)
+        try check(operation(handle, name, property))
       }
     }
   }
@@ -109,7 +113,8 @@ extension Database {
     var exists = false
     try name.withCString { name in
       try property.withCString { property in
-        try check(lattice_bridge_fts_index_exists(handle, name, property, node, &exists))
+        let exists_ = node ? lattice_node_fts_index_exists : lattice_edge_fts_index_exists
+        try check(exists_(handle, name, property, &exists))
       }
     }
     return exists

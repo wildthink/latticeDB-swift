@@ -1,8 +1,8 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1, §3.1, §3.3 and §4.1 are **fixed** (see the note
-under each), and §4.1 took one bullet of §4.3 with it. Everything else is still
-open, plus one new item raised under §3.3.
+**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.3, §4.1 and §4.2 are **fixed**
+(see the note under each), and §4.1 took one bullet of §4.3 with it. Still open:
+§1.3, §3.2, §3.4, the rest of §4.3, and one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
@@ -154,7 +154,7 @@ already wrapped, so it got its own forwarder
 (`lattice_bridge_free_node_vector`); crossing them would have handed the wrong
 allocator a live pointer.
 
-### 2.2 Stale header duplication
+### 2.2 Stale header duplication — FIXED
 
 `Sources/CLattice/include/lattice.h` and
 `Sources/CLatticeApple/include/lattice.h` are byte-identical 55 KB copies, and
@@ -170,6 +170,22 @@ live under `Sources/` pretending to be a target. Either move it to
 provenance already lives) and point the three scripts there, or drop it and have
 `build-apple-xcframework.sh` copy `CLatticeApple`'s. Either way the per-release
 diff halves and there is one header that can be stale instead of two.
+
+**Fixed by deleting the copy that was not compiled.** `Sources/CLattice` is
+gone. `Sources/CLatticeApple/include/lattice.h` is now the single vendored
+header, which is the better one to keep: it is what the Swift targets actually
+compile against, so the thing that is verified and hashed is the thing that
+ships.
+
+Pointed at it instead of the deleted copy: `Scripts/sync-lattice-header.sh`
+(one `cp`, not two), `Scripts/build-apple-xcframework.sh` and the `native-linux`
+rule in the `Makefile` (both hash it for provenance), `verify-native` (one
+header argument, not two), and `README.md:104`.
+
+Verified against the real upstream checkout rather than assumed: `make
+verify-native` passes, and `make sync-native-header` re-syncs with no diff. A
+future bump now touches one 55 KB header instead of two, which halves the diff
+this one produced.
 
 ---
 
@@ -417,7 +433,7 @@ JSON is its own item, not part of the query path.
 **Not changed:** a writing query is still refused on this path rather than run
 in a borrowed write transaction. That remains the open item raised under §3.3.
 
-### 4.2 Half the bridge is pass-through
+### 4.2 Half the bridge is pass-through — FIXED
 
 Of the ~50 bridge entry points, roughly half are one-line forwarders that add
 nothing — `close`, `commit`, `rollback`, `node_create`, `edge_create`,
@@ -438,6 +454,44 @@ Collapsing the forwarders means `LatticeDB` imports the C module for the plain
 calls and `LatticeBridge` only for the value/struct helpers. That is maybe 250
 lines of C and header deleted, and one fewer place to edit for each new native
 function (today every addition needs a header line, a C line, and a Swift line).
+
+**Fixed.** 37 forwarders are deleted and their Swift call sites now call the
+native function. The bridge is down from ~50 entry points to 14, its C from 575
+lines to 408, and its header from 135 to 70.
+
+What went: `close`, `begin`, `commit`, `rollback`, `node_create`,
+`edge_create`, `node_delete`, `node_detach_delete`, `node_exists`,
+`node_add_label`, `node_remove_label`, `edge_delete`, `nodes_with_label`,
+`all_node_ids`, `free_node_ids`, `node_labels`, `free_string`,
+`edge_remove_property`, `node_index`, `edge_index`, `fts_index`,
+`fts_index_exists`, the three vector accessors, `free_node_vector`,
+`hash_embed`, `free_vector`, the embedding-client trio, `stream_read`,
+`stream_batch_free`, `stream_offset`, `stream_last_sequence`,
+`stream_set_offset` and `stream_trim`.
+
+What stayed, because it is work and not a rename: `node_set_scalar` /
+`edge_set_scalar` / `nodes_find_by_property` / `stream_publish` (the
+`lattice_value` union), `node_property` / `edge_property` /
+`stream_batch_get` (copy a value out and free the native one),
+`node_property_json` / `edges_json` (render JSON text), `fts_search` /
+`vector_search` (drain a result handle into plain arrays), and
+`free_json` / `free_buffer` (release memory this bridge allocated).
+
+Two things made it cheaper than the estimate above:
+
+- **No import change.** This item expected `LatticeDB` to start importing the C
+  module for the plain calls. It did not need to: `lattice_bridge.h` includes
+  `<lattice.h>`, so `import LatticeBridge` already brings the whole native API
+  with it.
+- **One `check` overload** for `lattice_error` keeps the call sites as short as
+  they were, so `try check(lattice_node_delete(handle, node))` reads exactly
+  like the forwarder it replaced rather than sprouting `.rawValue`.
+
+Three forwarders did a little more than forward, and that work moved to Swift:
+`begin` mapped a `Bool` to the transaction-mode enum, the index pairs chose
+between a create and a drop function, and `stream_read` called
+`lattice_stream_batch_count` for the caller. The `strlen` that several of them
+added is now `utf8.count` at the call site.
 
 ### 4.3 Smaller items
 
@@ -474,6 +528,9 @@ function (today every addition needs a header line, a C line, and a Swift line).
 6. ~~**4.1 step 2** (cursor bridge)~~ — done, and it needed no new C, so it was
    a deletion rather than the rewrite this list expected. `MAP` metadata (4.3)
    and vector parameters (3.4) are now unblocked.
-7. **2.2** (one header), **4.2** (collapse forwarders) — housekeeping, best done
-   together since both touch the bridge boundary. §4.2 is smaller than it was:
-   the query entry points are gone.
+7. ~~**2.2** (one header), **4.2** (collapse forwarders)~~ — done.
+
+What is left, in the order it is worth doing: **3.2** (checkpoints), **3.4**
+(batch insert and vector parameters), **1.3** (a schema `allowsNull` check),
+the remaining **4.3** bullets, and the §3.3 item about running a writing query
+in a borrowed write transaction.

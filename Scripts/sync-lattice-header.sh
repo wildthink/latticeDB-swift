@@ -10,6 +10,5 @@ if [[ ! -f "$header" ]]; then
   exit 2
 fi
 
-cp "$header" "$package_dir/Sources/CLattice/include/lattice.h"
 cp "$header" "$package_dir/Sources/CLatticeApple/include/lattice.h"
 printf '%s\n' "Synced lattice.h from $source_dir."

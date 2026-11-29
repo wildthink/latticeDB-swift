@@ -101,9 +101,11 @@ swift build
 `make native-linux LATTICE_ZIG_TARGET=aarch64-linux-gnu` to cross-build a native
 prefix; run `make linux-test` only on a Linux host for the matching architecture.
 
-The upstream C ABI header is vendored at `Sources/CLattice/include/lattice.h`.
-When updating the native artifact, update that header from the same LatticeDB
-release before publishing the Swift package.
+The upstream C ABI header is vendored at
+`Sources/CLatticeApple/include/lattice.h` — the copy the Swift targets actually
+compile against, and the one `make verify-native` checks and the provenance
+records hash. When updating the native artifact, update that header from the
+same LatticeDB release before publishing the Swift package.
 
 ## REPL
 

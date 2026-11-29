@@ -182,7 +182,7 @@ extension Transaction {
   /// instead.
   public func removeProperty(_ name: String, fromEdge edge: EdgeID) throws {
     try withHandle { handle in
-      try name.withCString { try check(lattice_bridge_edge_remove_property(handle, edge, $0)) }
+      try name.withCString { try check(lattice_edge_remove_property(handle, edge, $0)) }
     }
   }
 
@@ -219,7 +219,7 @@ extension Transaction {
         throw GraphPlanError.indexRequired(label: label, property: property)
       }
       try check(code)
-      defer { if let ids { lattice_bridge_free_node_ids(ids, count) } }
+      defer { if let ids { lattice_free_node_ids(ids, count) } }
       return ids.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
     }
   }
