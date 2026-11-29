@@ -21,36 +21,6 @@ public enum Value: Sendable, Equatable {
   case string(String)
 }
 
-/// Options that control how a database is opened.
-public struct DatabaseConfiguration: Sendable {
-  /// Whether to create the database file when it does not exist.
-  public var createIfMissing = true
-
-  /// Whether to prevent all writes through the opened database handle.
-  public var readOnly = false
-
-  /// The width of vectors stored on nodes, or `nil` to disable vector storage.
-  ///
-  /// Vector storage is off by default because it costs index space whether or
-  /// not any vector is written. A database records the dimension it was
-  /// created with, so this must match on every later open.
-  public var vectorDimensions: UInt16?
-
-  /// Creates database open options.
-  ///
-  /// - Parameters:
-  ///   - createIfMissing: Whether a missing database path is created.
-  ///   - readOnly: Whether the resulting handle prohibits writes.
-  ///   - vectorDimensions: The vector width to enable, from 1 through 4096.
-  public init(
-    createIfMissing: Bool = true, readOnly: Bool = false, vectorDimensions: UInt16? = nil
-  ) {
-    self.createIfMissing = createIfMissing
-    self.readOnly = readOnly
-    self.vectorDimensions = vectorDimensions
-  }
-}
-
 /// An error returned by LatticeDB or by a closed transaction.
 public enum LatticeError: Error, Sendable, Equatable {
   /// A native LatticeDB error code.
@@ -139,15 +109,16 @@ public final class Database {
   ///
   /// - Parameters:
   ///   - path: The filesystem path of the database.
-  ///   - configuration: Options controlling creation and write access.
+  ///   - configuration: Options controlling creation, write access, durability,
+  ///     the vector index, and the changefeed.
+  /// - Throws: ``LatticeError/Code/configurationMismatch`` when the options
+  ///   contradict the vector index the file records,
+  ///   ``LatticeError/Code/invalidArgument`` for a value out of range, and
+  ///   ``LatticeError/Code/databaseLocked`` when another process holds the file.
   public init(path: String, configuration: DatabaseConfiguration = .init()) throws {
     var result: OpaquePointer?
-    let dimensions = configuration.vectorDimensions
-    let code = path.withCString {
-      lattice_bridge_open(
-        $0, configuration.createIfMissing, configuration.readOnly, dimensions != nil,
-        dimensions ?? 0, &result)
-    }
+    var options = configuration.openOptions
+    let code = path.withCString { lattice_open_v5($0, &options, &result).rawValue }
     try check(code)
     handle = result
   }

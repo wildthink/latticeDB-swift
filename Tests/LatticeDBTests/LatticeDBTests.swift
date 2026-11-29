@@ -234,3 +234,82 @@ import Testing
   #expect(LatticeError.Code.allCases.count == 19)
   #expect(LatticeError.Code(rawValue: -4) == .notFound)
 }
+
+@Test func theVectorMetricIsFixedWhenTheIndexIsCreated() throws {
+  let path = FileManager.default.temporaryDirectory
+    .appendingPathComponent("latticedb-\(UUID().uuidString).db")
+    .path
+  defer { try? FileManager.default.removeItem(atPath: path) }
+
+  // Euclidean stores each vector as given, where cosine scales it to unit
+  // length. Done in a function so the handle is released before the reopen.
+  func createEuclidean() throws {
+    let database = try Database(
+      path: path, configuration: .init(vectorDimensions: 2, vectorMetric: .euclidean))
+    let node = try database.write { transaction -> NodeID in
+      let node = try transaction.createNode(label: "Doc")
+      try transaction.setVector([3, 4], forKey: "embedding", onNode: node)
+      return node
+    }
+    try database.read { transaction in
+      try #expect(transaction.vector(forKey: "embedding", onNode: node) == [3, 4])
+    }
+  }
+  try createEuclidean()
+
+  // The file records the index's configuration, so an open that contradicts it
+  // is refused rather than silently reinterpreting the stored vectors.
+  do {
+    _ = try Database(
+      path: path, configuration: .init(vectorDimensions: 2, vectorMetric: .cosine))
+    Issue.record("expected the mismatched metric to be refused")
+  } catch let error as LatticeError {
+    #expect(error.code == .configurationMismatch)
+  }
+}
+
+@Test func anIndexOptionOutOfRangeIsRefused() throws {
+  let path = FileManager.default.temporaryDirectory
+    .appendingPathComponent("latticedb-\(UUID().uuidString).db")
+    .path
+  defer { try? FileManager.default.removeItem(atPath: path) }
+
+  // HNSW connections run from 2 through 32.
+  do {
+    _ = try Database(
+      path: path, configuration: .init(vectorDimensions: 2, vectorConnections: 64))
+    Issue.record("expected the out-of-range connection count to be refused")
+  } catch let error as LatticeError {
+    #expect(error.code == .invalidArgument)
+  }
+}
+
+@Test func durabilityAndChangefeedOptionsReachTheEngine() throws {
+  let path = FileManager.default.temporaryDirectory
+    .appendingPathComponent("latticedb-\(UUID().uuidString).db")
+    .path
+  defer { try? FileManager.default.removeItem(atPath: path) }
+
+  let database = try Database(
+    path: path,
+    configuration: .init(
+      syncMode: .normal, fullFileSync: .off, changefeedRetention: .newest(events: 8),
+      locking: false, cacheSizeMegabytes: 8, pageSize: 8192))
+  let node = try database.write { transaction -> NodeID in
+    let node = try transaction.createNode(label: "Note")
+    try transaction.setProperty("body", onNode: node, to: .string("committed without a sync"))
+    return node
+  }
+  try database.read { transaction in
+    try #expect(transaction.nodePropertyJSON("body", of: node).contains("without a sync"))
+  }
+}
+
+@Test func changefeedAgeRetentionCarriesMilliseconds() {
+  #expect(DatabaseConfiguration.ChangefeedRetention.within(.seconds(90)).nativeValue == 90_000)
+  #expect(DatabaseConfiguration.ChangefeedRetention.within(.milliseconds(1)).nativeValue == 1)
+  // Sub-millisecond spans round down, which the engine then refuses as 0.
+  #expect(DatabaseConfiguration.ChangefeedRetention.within(.microseconds(1)).nativeValue == 0)
+  #expect(DatabaseConfiguration.ChangefeedRetention.newest(events: 12).nativeValue == 12)
+  #expect(DatabaseConfiguration.ChangefeedRetention.all.nativeValue == 0)
+}

@@ -10,8 +10,9 @@ typedef struct {
   bool boolean;
   const char *string;
 } lattice_bridge_parameter;
-int32_t lattice_bridge_open(const char *, bool, bool, bool, uint16_t,
-                            lattice_database **);
+/* Opening a database goes straight to lattice_open_v5 from Swift: the open
+   options are a plain versioned struct, so a forwarder here would only have to
+   grow an argument on every future options version. */
 int32_t lattice_bridge_close(lattice_database *);
 int32_t lattice_bridge_begin(lattice_database *, bool, lattice_txn **);
 int32_t lattice_bridge_commit(lattice_txn *);

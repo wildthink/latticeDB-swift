@@ -3,17 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-int32_t lattice_bridge_open(const char *path, bool create, bool read_only,
-                            bool enable_vector, uint16_t vector_dimensions,
-                            lattice_database **out) {
-  lattice_open_options_v3 options = LATTICE_OPEN_OPTIONS_V3_DEFAULT;
-  options.create = create;
-  options.read_only = read_only;
-  options.enable_vector = enable_vector;
-  if (enable_vector && vector_dimensions)
-    options.vector_dimensions = vector_dimensions;
-  return lattice_open_v3(path, &options, out);
-}
 int32_t lattice_bridge_close(lattice_database *db) { return lattice_close(db); }
 int32_t lattice_bridge_begin(lattice_database *db, bool writable,
                              lattice_txn **out) {

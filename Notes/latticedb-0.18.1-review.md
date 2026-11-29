@@ -1,11 +1,11 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1 and §3.3 are **fixed** (see the note under
+**Status:** §1.1, §1.2, §2.1, §3.1 and §3.3 are **fixed** (see the note under
 each). Everything else is still open, plus one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 68/68 and 155/155 green,
+caused by the version bump. **After the fixes:** 72/72 and 155/155 green,
 `swift build` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
@@ -174,7 +174,7 @@ diff halves and there is one header that can be stale instead of two.
 
 ## 3. New surface worth exposing
 
-### 3.1 Open options: still on v3, two versions behind
+### 3.1 Open options: still on v3, two versions behind — FIXED
 
 `lattice_bridge_open` (`Sources/LatticeBridge/lattice_bridge.c:6-16`) builds a
 `lattice_open_options_v3` and calls `lattice_open_v3`, flattened to four
@@ -197,6 +197,52 @@ bridge needing an edit on every future options version.
 Do **not** bother with `enable_adjacency_cache`: the 0.18.1 header is explicit
 that nothing in the API reads it, so it costs a little on each edge write and
 speeds up nothing.
+
+**Fixed.** `lattice_bridge_open` is gone — deleted from both the header and
+`lattice_bridge.c` — and `Database.init` calls `lattice_open_v5` directly, as
+this item recommended. The options now live in
+`Sources/LatticeDB/DatabaseConfiguration.swift`, where `DatabaseConfiguration`
+grew `syncMode`, `fullFileSync`, `vectorMetric`, `vectorConnections`,
+`vectorConstructionCandidates`, `changefeedRetention`, `locking`,
+`writeAheadLog`, `cacheSizeMegabytes` and `pageSize`, each a Swift enum or
+optional rather than a raw integer. Existing call sites are untouched: the new
+initializer parameters all default, and `createIfMissing` / `readOnly` /
+`vectorDimensions` keep their positions.
+
+Three details worth knowing:
+
+- The native defaults are a C initializer macro (`LATTICE_OPEN_OPTIONS_V5_DEFAULT`),
+  which Swift cannot see, so `openOptions` writes out the fields that have a
+  non-zero default — `page_size` 4096 and `vector_dimensions` 128. Everything
+  added in v5 treats 0 as "not set", so an unset option is left at zero rather
+  than guessing a value.
+- `cacheSizeMegabytes` defaults to `nil`, which is zero, which the engine
+  documents as "`LATTICE_BUFFER_POOL_MB` if it is set, else 100 MB". The old
+  bridge passed a hard 100 and so ignored that variable. This is a deliberate
+  behavior change and ends at the same 100 MB when the variable is unset.
+- `enable_adjacency_cache` is still not exposed, with the reason recorded in a
+  comment on `openOptions` so the next reader does not re-litigate it.
+
+`ChangefeedRetention.within` takes a `Duration` rather than a bare millisecond
+count, so a caller cannot get the unit wrong; the conversion rounds down and is
+unit-tested, since a sub-millisecond span would otherwise reach the engine as
+the 0 it refuses.
+
+New tests in `Tests/LatticeDBTests/LatticeDBTests.swift`:
+`theVectorMetricIsFixedWhenTheIndexIsCreated` (euclidean stores vectors as
+given where cosine normalizes them, and reopening with a contradicting metric
+raises `configurationMismatch`), `anIndexOptionOutOfRangeIsRefused`
+(`invalidArgument` for `vectorConnections: 64`),
+`durabilityAndChangefeedOptionsReachTheEngine`, and
+`changefeedAgeRetentionCarriesMilliseconds`.
+
+What is **not** verified: `syncMode`, `fullFileSync` and `locking` have no
+observable effect through this API from a single process in a passing test, so
+they are covered only by an open that succeeds and round-trips data.
+Changefeed retention is likewise unobservable here because the changefeed
+(`__lattice_changes`) itself is not exposed in Swift — `Streams.swift` is the
+separate user-facing stream API. Exposing the changefeed would make retention
+testable and belongs with §3.2.
 
 ### 3.2 Checkpoints — not exposed at all
 
@@ -361,7 +407,8 @@ function (today every addition needs a header line, a C line, and a Swift line).
 1. ~~**1.1** and **1.2**~~ — done; the suite is green.
 2. ~~**2.1** (vector removal + read)~~ — done.
 3. ~~**3.3** (typed errors with native messages)~~ — done.
-4. **3.1** (open options v5, `sync_mode` above all) — the write-throughput lever.
+4. ~~**3.1** (open options v5, `sync_mode` above all)~~ — done; `open` left the
+   bridge.
 5. **4.1 step 1** (drop `Row`'s re-encode) — cheap, no API change.
 6. **2.2** (one header), **4.2** (collapse forwarders) — housekeeping, best done
    together since both touch the bridge boundary.
