@@ -182,6 +182,17 @@ documentation instead and treat this module as the layer underneath.
 - ``Transaction/trimStream(_:through:)``
 - ``StreamRecord``
 
+### Durability and Checkpoints
+
+- ``Database/checkpoint(_:)``
+- ``Database/setAutoCheckpoint(maxWALFrames:minInterval:)``
+- ``Database/CheckpointMode``
+- ``Database/CheckpointStats``
+- ``Database/changefeedStatus()``
+- ``Database/trimChangefeed()``
+- ``Database/ChangefeedStatus``
+- ``DatabaseConfiguration/ChangefeedRetention``
+
 ### Command Line
 
 - <doc:CommandLineTool>

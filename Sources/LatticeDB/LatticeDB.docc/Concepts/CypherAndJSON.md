@@ -19,7 +19,7 @@ Queries that can write are rejected. Mutations go through
 
 JSON is a rendering, not the path a result takes: rows are read from the native
 result cursor, and this method serializes them for callers that want text.
-``Database/match(_:)`` returns the ``Row`` values directly from a ``Cypher``
+``Database/match(_:)->[Row]`` returns the ``Row`` values directly from a ``Cypher``
 query that binds its own parameters, and ``Query`` builds the query from typed
 keys. Reach for this one when you want the raw JSON — it is the only method
 that costs a serialization. <doc:QueryingAndUpdating> covers the layers above.

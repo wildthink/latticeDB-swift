@@ -109,10 +109,20 @@ public struct DatabaseConfiguration: Sendable {
     var nativeValue: UInt64 {
       switch self {
       case .newest(let events): events
-      case .within(let duration):
-        UInt64(max(0, duration.components.seconds)) * 1000
-          + UInt64(max(0, duration.components.attoseconds) / 1_000_000_000_000_000)
+      case .within(let duration): UInt64(clamping: duration.milliseconds)
       case .unset, .all, .off: 0
+      }
+    }
+
+    /// Reads back a policy the engine reported, as ``Database/changefeedStatus()``
+    /// does. A code this release does not know reads as ``unset``.
+    init(native: UInt8, value: UInt64) {
+      switch UInt32(native) {
+      case LATTICE_CHANGEFEED_RETENTION_ALL.rawValue: self = .all
+      case LATTICE_CHANGEFEED_RETENTION_LAST.rawValue: self = .newest(events: value)
+      case LATTICE_CHANGEFEED_RETENTION_AGE.rawValue: self = .within(.milliseconds(value))
+      case LATTICE_CHANGEFEED_RETENTION_OFF.rawValue: self = .off
+      default: self = .unset
       }
     }
   }

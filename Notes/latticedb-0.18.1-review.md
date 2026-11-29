@@ -1,12 +1,12 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.3, §4.1 and §4.2 are **fixed**
-(see the note under each), and §4.1 took one bullet of §4.3 with it. Still open:
-§1.3, §3.2, §3.4, the rest of §4.3, and one new item raised under §3.3.
+**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.2, §3.3, §4.1 and §4.2 are
+**fixed** (see the note under each), and §4.1 took one bullet of §4.3 with it.
+Still open: §1.3, §3.4, the rest of §4.3, and one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 84/84 and 155/155 green,
+caused by the version bump. **After the fixes:** 93/93 and 155/155 green,
 `swift build` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
@@ -256,12 +256,13 @@ raises `configurationMismatch`), `anIndexOptionOutOfRangeIsRefused`
 What is **not** verified: `syncMode`, `fullFileSync` and `locking` have no
 observable effect through this API from a single process in a passing test, so
 they are covered only by an open that succeeds and round-trips data.
-Changefeed retention is likewise unobservable here because the changefeed
-(`__lattice_changes`) itself is not exposed in Swift — `Streams.swift` is the
-separate user-facing stream API. Exposing the changefeed would make retention
-testable and belongs with §3.2.
+Changefeed retention was likewise unobservable here, because the changefeed
+(`__lattice_changes`) itself was not exposed in Swift — `Streams.swift` is the
+separate user-facing stream API. §3.2 closed that with
+`Database.changefeedStatus()`, and `aCheckpointAppliesChangefeedRetention` now
+covers it.
 
-### 3.2 Checkpoints — not exposed at all
+### 3.2 Checkpoints — not exposed at all — FIXED
 
 `lattice_checkpoint` and `lattice_set_auto_checkpoint` are new and unreachable.
 Commits auto-checkpoint every 1000 WAL frames by default, and close folds the log
@@ -274,6 +275,60 @@ only diagnostic this package could offer for "why did that commit take so long".
 Caveat for the implementation: a checkpoint is refused with `LOCK_TIMEOUT` while
 an open transaction already has records in the log, so it must not be callable
 from inside `write {}`.
+
+**Fixed** in `Sources/LatticeDB/Checkpoint.swift`, which calls the native
+functions directly — the bridge gained nothing.
+
+- `Database.checkpoint(_:)` defaults to `.truncate`, the mode automatic
+  checkpoints use and the only one that bounds the log, and returns
+  `CheckpointStats` (`pagesFlushed`, `duration` as a `Duration`, `logPosition`,
+  `logEmptied`) so a caller can see what the pause cost. `CheckpointMode` names
+  `passive`, `full` and `truncate` with the trade-off of each in its doc.
+- `Database.setAutoCheckpoint(maxWALFrames:minInterval:)` takes the interval as
+  a `Duration`, rounded down to milliseconds through the helper `Embedding.swift`
+  already had — §3.1's `ChangefeedRetention.nativeValue` had grown its own copy
+  of that arithmetic, and now shares the one.
+
+The `write {}` caveat turned out to be weaker than the note claimed: a
+transaction's changes are held in memory until commit, so checkpointing from
+inside `write {}` succeeds rather than raising `lockTimeout`. There is no
+Swift-visible state that distinguishes the refusable case, so the method is
+documented with the caveat rather than gated on something unobservable.
+`trimChangefeed()`, by contrast, is refused for any open write transaction, and
+a test pins that.
+
+**Also added, deliberately beyond §3.2's wording:** `Database.changefeedStatus()`
+over `lattice_changefeed_status` (the recorded retention policy, the oldest
+sequence held, and the last handed out) and `Database.trimChangefeed()` over
+`lattice_changefeed_trim`. §3.1's fix note recorded that changefeed retention
+was untestable because nothing in Swift could observe it; these two are the
+smallest surface that closes that, and `DatabaseConfiguration.ChangefeedRetention`
+gained an `init(native:value:)` to read a policy back. Reading the changefeed's
+*events* is still not exposed, and is not what retention needs.
+
+Curating the new symbols into `LatticeDB.md` and `Extensions/Database.md` meant
+running `make docs`, which builds DocC with `--warnings-as-errors` — and that
+turned up a link §4.1 had broken and nothing else checks: `Database/match(_:)`
+in `Concepts/CypherAndJSON.md` became ambiguous when `match(_ cypher: Cypher)`
+arrived beside `match(_ root: Root.Type)`. Disambiguated to
+`Database/match(_:)->[Row]`. `make docs` is clean again; it is worth running
+after any change that adds or renames a public symbol.
+
+New tests in `Tests/LatticeDBTests/CheckpointTests.swift` (9):
+`aTruncatingCheckpointEmptiesTheLog`,
+`aPassiveCheckpointLeavesTheLogInPlace` (passive writes the pages and leaves the
+log, so a following truncate writes none and still empties it),
+`automaticCheckpointsCanBeSwitchedOffAndBackOn`,
+`aReadOnlyDatabaseRefusesACheckpoint` (`readOnly`, while
+`setAutoCheckpoint` is accepted and has no effect — and the writer has to be
+closed first, or the second open raises `databaseLocked`),
+`changefeedStatusReportsTheRecordedRetention`,
+`anAgeRetentionReadsBackInMilliseconds` (`.within(.seconds(90))` reads back as
+`.within(.milliseconds(90_000))`), `aCheckpointAppliesChangefeedRetention` —
+which is the test §3.1 could not write: with `.newest(events: 1)` the oldest
+sequence is 1 before the checkpoint and equals the last one after it —
+`trimmingTheChangefeedAppliesRetentionWithoutACheckpoint`, and
+`trimmingTheChangefeedInsideAWriteIsRefused`.
 
 ### 3.3 Query diagnostics — a Cypher syntax error is a bare integer
 
@@ -529,8 +584,10 @@ added is now `utf8.count` at the call site.
    a deletion rather than the rewrite this list expected. `MAP` metadata (4.3)
    and vector parameters (3.4) are now unblocked.
 7. ~~**2.2** (one header), **4.2** (collapse forwarders)~~ — done.
+8. ~~**3.2** (checkpoints)~~ — done, and it took the changefeed status with it,
+   which is what finally made §3.1's retention option testable.
 
-What is left, in the order it is worth doing: **3.2** (checkpoints), **3.4**
-(batch insert and vector parameters), **1.3** (a schema `allowsNull` check),
-the remaining **4.3** bullets, and the §3.3 item about running a writing query
-in a borrowed write transaction.
+What is left, in the order it is worth doing: **3.4** (batch insert and vector
+parameters), **1.3** (a schema `allowsNull` check), the remaining **4.3**
+bullets, and the §3.3 item about running a writing query in a borrowed write
+transaction.

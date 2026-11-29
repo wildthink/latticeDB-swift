@@ -61,6 +61,16 @@ own transactions internally.
 
 - ``vectorSearch(_:limit:efSearch:)``
 
+### Durability and Checkpoints
+
+- ``checkpoint(_:)``
+- ``setAutoCheckpoint(maxWALFrames:minInterval:)``
+- ``CheckpointMode``
+- ``CheckpointStats``
+- ``changefeedStatus()``
+- ``trimChangefeed()``
+- ``ChangefeedStatus``
+
 ### Durable Streams
 
 - ``readStream(_:after:limit:timeout:)``
