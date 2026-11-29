@@ -396,15 +396,12 @@ extension MemoryStore {
       Keys.occurredAt, onNode: node, to: evidence.occurredAt.latticeValue)
     try transaction.setProperty(
       Keys.recordedAt, onNode: node, to: evidence.recordedAt.latticeValue)
-    // Metadata keys are recorded together so the dictionary can be read back
-    // without scanning for properties by prefix, which the native API cannot do.
-    let keys = evidence.metadata.keys.sorted()
-    try transaction.setProperty(
-      Keys.metadataKeys, onNode: node, to: .string(keys.joined(separator: "\u{1F}")))
-    for key in keys {
-      try transaction.setProperty(
-        Keys.metadataPrefix + key, onNode: node, to: evidence.metadata[key] ?? .null)
-    }
+    // The whole dictionary lives in one property as a map. It used to be a
+    // separator-joined list of names plus one prefixed property per entry,
+    // because the native API cannot enumerate properties by prefix — a map
+    // needs no enumeration at all.
+    try transaction.setStructuredProperty(
+      Keys.metadata, onNode: node, to: .object(evidence.metadata.mapValues(JSONValue.init)))
     try setVector(evidence.text, from: vectors, onNode: node, in: transaction)
     try attach(evidence.facets, to: node, in: transaction)
     return node

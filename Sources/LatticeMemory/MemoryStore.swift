@@ -305,6 +305,11 @@ public final class MemoryStore {
     static let scope = "scope"
     static let occurredAt = "occurredAt"
     static let recordedAt = "recordedAt"
+    static let metadata = "metadata"
+    /// The two keys the layout before the `metadata` map used: a separator-
+    /// joined list of names, and one `meta_<name>` property per entry. Written
+    /// no longer; still read, so a database written by an earlier release keeps
+    /// its metadata.
     static let metadataKeys = "metadataKeys"
     static let metadataPrefix = "meta_"
     static let forgotten = "forgotten"
@@ -346,11 +351,7 @@ public final class MemoryStore {
 
   func readEvidence(_ node: NodeID, in transaction: Transaction) throws -> Evidence {
     let id = RecordID(try string(Keys.id, node, in: transaction, fallback: ""))
-    var metadata: [String: Value] = [:]
-    let keys = try string(Keys.metadataKeys, node, in: transaction, fallback: "")
-    for key in keys.split(separator: "\u{1F}").map(String.init) {
-      metadata[key] = try transaction.propertyValue(Keys.metadataPrefix + key, ofNode: node)
-    }
+    let metadata = try readMetadata(node, in: transaction)
     var isForgotten = false
     if case .bool(let flag) = try transaction.propertyValue(Keys.forgotten, ofNode: node) {
       isForgotten = flag
@@ -400,6 +401,29 @@ public final class MemoryStore {
       confidence: confidence,
       category: { if case .string(let text) = category { return text } else { return nil } }(),
       facets: try facets(ofNode: node, in: transaction))
+  }
+
+  /// Reads an evidence node's metadata.
+  ///
+  /// Metadata lives in one `metadata` property holding a map. A node written
+  /// before that layout has no such property and carries a `metadataKeys`
+  /// sentinel with one `meta_<name>` property per entry instead; it is read
+  /// here so an existing database keeps working, and nothing writes it any
+  /// more. Once no such database matters, this falls back to nothing and the
+  /// two legacy keys go with it.
+  func readMetadata(_ node: NodeID, in transaction: Transaction) throws -> [String: Value] {
+    if case .object(let members) = try transaction.structuredProperty(
+      Keys.metadata, ofNode: node)
+    {
+      return members.compactMapValues(\.scalar)
+    }
+
+    var metadata: [String: Value] = [:]
+    let keys = try string(Keys.metadataKeys, node, in: transaction, fallback: "")
+    for key in keys.split(separator: "\u{1F}").map(String.init) {
+      metadata[key] = try transaction.propertyValue(Keys.metadataPrefix + key, ofNode: node)
+    }
+    return metadata
   }
 
   func string(

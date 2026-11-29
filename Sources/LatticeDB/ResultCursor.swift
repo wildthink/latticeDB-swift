@@ -109,13 +109,13 @@ private func queryError(
       location: location))
 }
 
-/// Parameter buffers that outlive the call that needs them.
+/// Native buffers that outlive the call that needs them.
 ///
 /// A bound parameter's bytes have to stay put from the bind until the query is
 /// executed, which rules out `withCString`'s scope. Holding the allocations in
 /// one place keeps that flat, where nesting a `withCString` per parameter
 /// needed recursion.
-private struct ParameterStore {
+struct ParameterStore {
   private var allocations: [UnsafeMutableRawPointer] = []
 
   /// A null-terminated copy of `string`, owned by this store.
@@ -161,16 +161,64 @@ private struct ParameterStore {
     return native
   }
 
+  /// `value` as a native value tree, with every buffer it needs owned by this
+  /// store.
+  ///
+  /// `LIST` and `MAP` nest through pointers, so the children have to outlive
+  /// the call just as a string does. An empty container passes a null pointer,
+  /// which the header allows when the length is zero.
+  mutating func tree(for value: JSONValue) -> lattice_value {
+    var native = lattice_value()
+    switch value {
+    case .null, .bool, .integer, .double, .string:
+      // A scalar is the same shape either way.
+      return self.value(for: value.scalar ?? .null)
+    case .array(let elements):
+      let items = elements.isEmpty ? nil : buffer(of: lattice_value.self, count: elements.count)
+      for (index, element) in elements.enumerated() { items?[index] = tree(for: element) }
+      let list = buffer(of: lattice_list.self, count: 1)
+      list[0] = lattice_list(items: items, len: elements.count)
+      native.type = LATTICE_VALUE_LIST
+      native.data.list_val = list
+    case .object(let members):
+      let sorted = members.sorted { $0.key < $1.key }
+      let entries =
+        sorted.isEmpty ? nil : buffer(of: lattice_map_entry.self, count: sorted.count)
+      for (index, member) in sorted.enumerated() {
+        entries?[index] = lattice_map_entry(
+          key: UnsafePointer(cString(member.key).assumingMemoryBound(to: CChar.self)),
+          key_len: member.key.utf8.count,
+          value: tree(for: member.value))
+      }
+      let map = buffer(of: lattice_map.self, count: 1)
+      map[0] = lattice_map(entries: entries, len: sorted.count)
+      native.type = LATTICE_VALUE_MAP
+      native.data.map_val = map
+    }
+    return native
+  }
+
+  /// An uninitialized buffer of `count` elements, owned by this store.
+  private mutating func buffer<T>(
+    of type: T.Type, count: Int
+  ) -> UnsafeMutablePointer<T> {
+    let buffer = UnsafeMutableBufferPointer<T>.allocate(capacity: max(1, count))
+    let base = buffer.baseAddress!
+    allocations.append(UnsafeMutableRawPointer(base))
+    return base
+  }
+
   func deallocate() { allocations.forEach { $0.deallocate() } }
 }
 
 extension JSONValue {
-  /// A native value as the tree a query result is read through.
+  /// A native value as the tree a query result, or a structured property, is
+  /// read through.
   ///
   /// `BYTES` becomes an array of byte values and `VECTOR` an array of numbers,
   /// which is what this package has always presented them as. A non-finite
   /// number has no JSON spelling and becomes ``null``.
-  fileprivate init(_ value: lattice_value) {
+  init(_ value: lattice_value) {
     switch value.type {
     case LATTICE_VALUE_BOOL:
       self = .bool(value.data.bool_val)

@@ -311,10 +311,14 @@ extension MemoryStore {
   private func redactEvidence(_ node: NodeID, at now: Date, in transaction: Transaction) throws {
     let evidence = try readEvidence(node, in: transaction)
     try transaction.setProperty(Keys.text, onNode: node, to: .string(""))
+    try transaction.removeProperty(Keys.metadata, fromNode: node)
+    // A node written before metadata became one map keeps its sentinel and its
+    // prefixed properties, so redaction has to clear those too. For a node
+    // written since, every one of these is a no-op removal.
     for key in evidence.metadata.keys {
-      try transaction.setProperty(Keys.metadataPrefix + key, onNode: node, to: .null)
+      try transaction.removeProperty(Keys.metadataPrefix + key, fromNode: node)
     }
-    try transaction.setProperty(Keys.metadataKeys, onNode: node, to: .string(""))
+    try transaction.removeProperty(Keys.metadataKeys, fromNode: node)
     try transaction.setProperty(Keys.forgotten, onNode: node, to: .bool(true))
     try transaction.setProperty(Keys.forgottenAt, onNode: node, to: now.latticeValue)
     try detachFacets(from: node, in: transaction)

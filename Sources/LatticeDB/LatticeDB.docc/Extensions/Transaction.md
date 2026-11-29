@@ -53,6 +53,8 @@ modeled ``NodeType``, ``EdgeType``, and ``PropertyKey`` values described in
 - ``setProperty(_:onNode:to:)-(_,_,V)``
 - ``setProperty(_:onEdge:to:)-(_,_,Value)``
 - ``setProperty(_:onEdge:to:)-(_,_,V)``
+- ``setStructuredProperty(_:onNode:to:)``
+- ``setStructuredProperty(_:onEdge:to:)``
 - ``setProperties(_:onNode:)``
 - ``setProperties(_:onEdge:)``
 - ``apply(_:onNode:)``
@@ -61,6 +63,8 @@ modeled ``NodeType``, ``EdgeType``, and ``PropertyKey`` values described in
 - ``property(_:ofEdge:)``
 - ``propertyValue(_:ofNode:)``
 - ``propertyValue(_:ofEdge:)``
+- ``structuredProperty(_:ofNode:)``
+- ``structuredProperty(_:ofEdge:)``
 - ``removeProperty(_:fromNode:)``
 - ``removeProperty(_:fromEdge:)``
 - ``nodePropertyJSON(_:of:)``

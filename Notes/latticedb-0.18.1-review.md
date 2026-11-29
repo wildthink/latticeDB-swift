@@ -1,14 +1,14 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §1.3, §2.1, §2.2, §3.1, §3.2, §3.3, §3.4, §4.1 and
-§4.2 are **fixed** (see the note under each), and §4.1 took one bullet of §4.3
-with it. §3.4's first bullet was **measured and dropped** rather than built.
-Still open: the rest of §4.3, and one new item raised under §3.3.
+**Status:** every section is **fixed** (see the note under each) except the
+one item raised under §3.3 — running a writing query in a borrowed write
+transaction — which is all that is left. §3.4's first bullet was **measured and
+dropped** rather than built.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 105/105 and 155/155 green,
-`swift build` and `make docs` clean.
+caused by the version bump. **After the fixes:** 115/115 and 158/158 green,
+`swift build`, `make docs` and `make docs-memory` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
 *behavioral* and already break this package; the rest is new surface the Swift
@@ -669,7 +669,7 @@ between a create and a drop function, and `stream_read` called
 `lattice_stream_batch_count` for the caller. The `strlen` that several of them
 added is now `utf8.count` at the call site.
 
-### 4.3 Smaller items
+### 4.3 Smaller items — FIXED
 
 - ~~`Transaction.labels(of:)` (`LatticeDB.swift:208`) splits the native labels
   string on `,`, so a label containing a comma round-trips wrong.~~ **Fixed**
@@ -688,14 +688,43 @@ added is now `utf8.count` at the call site.
 - ~~`withCStringPointers` (`Queries.swift:182`) builds its pointer array by
   recursive closure nesting, one level per parameter.~~ **Fixed** with §4.1:
   the function is deleted, and bound strings live in one flat store.
-- Evidence metadata is stored as N prefix-named scalar properties plus a
+- ~~Evidence metadata is stored as N prefix-named scalar properties plus a
   `metadataKeys` sentinel string (`Ingest.swift:400-407`), because the native API
-  cannot enumerate properties by prefix. It still cannot — but
-  `LATTICE_VALUE_MAP` exists and would hold the whole dictionary in one property,
-  deleting the sentinel, the prefix scheme, and the redaction loop at
-  `Forgetting.swift:303-306`. ~~This needs 4.1's value support in the bridge
-  first.~~ §4.1 is done, so reading a `MAP` back now works; writing one still
-  needs a native setter beyond `lattice_bridge_node_set_scalar`.
+  cannot enumerate properties by prefix.~~ **Fixed.** The "native setter beyond
+  `lattice_bridge_node_set_scalar`" this was waiting on turned out not to need
+  any new C either: `lattice_node_set_property` takes a whole `lattice_value`,
+  and §4.2 already made it visible to Swift. What was missing was a Swift way to
+  build and read the tree.
+
+  `Sources/LatticeDB/StructuredProperty.swift` adds
+  `setStructuredProperty(_:onNode:to:)` / `(_:onEdge:to:)` and
+  `structuredProperty(_:ofNode:)` / `(_:ofEdge:)`, over `JSONValue` — the tree
+  type this package already had, rather than a third one. `ParameterStore`
+  (§3.4) gained `tree(for:)`, which flattens a nested `JSONValue` into one set
+  of allocations, since `LIST` and `MAP` nest through pointers whose children
+  have to outlive the call. Reads take ownership of the tree and release it with
+  `lattice_value_free`.
+
+  One design correction found by the compiler: these were first written as
+  `setProperty` overloads on `JSONValue`, which made every existing
+  `setProperty(…, to: .string(…))` and `.null` call site in the package
+  ambiguous. A distinct name is the price of not breaking every caller.
+
+  In `LatticeMemory`, evidence metadata is now one `metadata` property holding a
+  map. The sentinel and the prefix scheme are no longer written, and
+  `Forgetting`'s loop is one `removeProperty`. **Reads still accept the old
+  layout**, because a database written by an earlier release would otherwise
+  lose its metadata silently and this package ships no migration; redaction
+  clears both forms for the same reason. `MemoryStore.readMetadata` is where
+  that fallback lives, and it says what to delete once no such database matters.
+
+New tests: `Tests/LatticeDBTests/LabelTests.swift` (3) for the comma
+restriction, `Tests/LatticeDBTests/StructuredPropertyTests.swift` (7) for maps,
+nested trees, empty containers, scalars and absence through the same reader, a
+null write removing the property, an edge, and a map read back by a query, and
+`Tests/LatticeMemoryTests/MetadataLayoutTests.swift` (3) for the new layout, the
+old one still reading, and redaction clearing both — that last file spells the
+on-disk names out as literals, since that is what an old file actually holds.
 
 ---
 
@@ -719,5 +748,8 @@ added is now `utf8.count` at the call site.
     became unenforceable, the narrowed meaning is documented, and nodes gained
     `removeProperty`.
 
-What is left: the remaining **4.3** bullets, and the §3.3 item about running a
-writing query in a borrowed write transaction.
+11. ~~**4.3** (the smaller items)~~ — done; the metadata map needed no new C
+    either, only a Swift way to build and read a value tree.
+
+What is left: the §3.3 item about running a writing query in a borrowed write
+transaction.

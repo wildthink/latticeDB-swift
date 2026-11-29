@@ -266,8 +266,9 @@ public final class Transaction {
 
   /// Removes `label` from `node`.
   ///
-  /// A comma is not refused here, unlike ``addLabel(_:to:)``, so that a label
-  /// written by an older release that did refuse nothing can still be removed.
+  /// A comma is not refused here, unlike ``addLabel(_:to:)-(String,_)``, so
+  /// that a label written by an older release that refused nothing can still
+  /// be removed.
   public func removeLabel(_ label: String, from node: NodeID) throws {
     try withHandle { handle in
       try label.withCString { try check(lattice_node_remove_label(handle, node, $0)) }
@@ -314,8 +315,8 @@ public final class Transaction {
   /// Returns the labels assigned to `node`.
   ///
   /// The native API returns them as one comma-joined string, so this splits on
-  /// commas. ``addLabel(_:to:)`` and ``createNode(label:)`` refuse a label
-  /// containing one, which is what keeps the split faithful.
+  /// commas. ``addLabel(_:to:)-(String,_)`` and ``createNode(label:)`` refuse
+  /// a label containing one, which is what keeps the split faithful.
   public func labels(of node: NodeID) throws -> [String] {
     try withHandle { handle in
       var string: UnsafeMutablePointer<CChar>?
