@@ -14,8 +14,10 @@ static lattice_value scalar(int32_t type, int64_t integer, double real,
   else if (type == LATTICE_VALUE_FLOAT)
     value.data.float_val = real;
   else if (type == LATTICE_VALUE_STRING) {
+    /* The header allows a NULL string pointer when the length is zero, so
+       guard strlen rather than trusting every caller to pass a string. */
     value.data.string_val.ptr = string;
-    value.data.string_val.len = strlen(string);
+    value.data.string_val.len = string ? strlen(string) : 0;
   }
   return value;
 }

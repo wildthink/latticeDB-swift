@@ -209,6 +209,7 @@ documentation instead and treat this module as the layer underneath.
 - ``TemporalValidityError``
 - ``TemporalQueryError``
 - ``VectorError``
+- ``LabelError``
 - ``StreamError``
 
 ### Native Runtime

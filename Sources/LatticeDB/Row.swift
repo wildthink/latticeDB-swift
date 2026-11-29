@@ -254,7 +254,10 @@ public struct Row: Sendable, Equatable {
 ///
 /// The native result encoding for a returned node is a JSON object; this type
 /// reads the shapes that encoding can take without assuming a single one, and
-/// treats every member that is not `id` or `labels` as a property.
+/// treats every member that is not `id` or `labels` as a property. A `labels`
+/// member given as one string is split on commas, as
+/// ``Transaction/labels(of:)`` splits it — which is faithful because
+/// ``Transaction/addLabel(_:to:)`` refuses a label containing one.
 public struct NodeSnapshot: Sendable, Equatable {
   /// The node identifier, when the result carried one.
   public let id: NodeID?

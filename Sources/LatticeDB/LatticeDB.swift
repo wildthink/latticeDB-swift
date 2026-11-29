@@ -98,6 +98,28 @@ extension LatticeError: CustomStringConvertible, LocalizedError {
   public var errorDescription: String? { description }
 }
 
+/// An error raised before a label reaches the native engine.
+public enum LabelError: Error, Sendable, Equatable {
+  /// A label contained a comma.
+  ///
+  /// The native API hands a node's labels back as one comma-joined string with
+  /// no escaping, so a label containing a comma cannot be told from two
+  /// labels when it is read back. It is refused at the write instead, where the
+  /// caller can still do something about it.
+  case commaInLabel(String)
+}
+
+extension LabelError: CustomStringConvertible, LocalizedError {
+  public var description: String {
+    switch self {
+    case .commaInLabel(let label):
+      "the label '\(label)' contains a comma, which a node's labels cannot carry"
+    }
+  }
+
+  public var errorDescription: String? { description }
+}
+
 /// An opened LatticeDB database.
 ///
 /// Use ``read(_:)`` and ``write(_:)`` to scope transaction lifetimes. The
@@ -177,8 +199,14 @@ public final class Transaction {
   deinit { rollback() }
 
   /// Creates a node, optionally with an initial label.
+  ///
+  /// An empty label creates an unlabeled node, as passing none does.
+  ///
+  /// - Throws: ``LabelError/commaInLabel(_:)`` for a label containing a comma,
+  ///   which ``labels(of:)`` could not tell from two labels.
   public func createNode(label: String? = nil) throws -> NodeID {
-    try withHandle { handle in
+    if let label { try validate(label) }
+    return try withHandle { handle in
       var id: UInt64 = 0
       let code =
         label.map { $0.withCString { lattice_node_create(handle, $0, &id) } }
@@ -226,13 +254,20 @@ public final class Transaction {
   }
 
   /// Adds `label` to `node`.
+  ///
+  /// - Throws: ``LabelError/commaInLabel(_:)`` for a label containing a comma,
+  ///   which ``labels(of:)`` could not tell from two labels.
   public func addLabel(_ label: String, to node: NodeID) throws {
+    try validate(label)
     try withHandle { handle in
       try label.withCString { try check(lattice_node_add_label(handle, node, $0)) }
     }
   }
 
   /// Removes `label` from `node`.
+  ///
+  /// A comma is not refused here, unlike ``addLabel(_:to:)``, so that a label
+  /// written by an older release that did refuse nothing can still be removed.
   public func removeLabel(_ label: String, from node: NodeID) throws {
     try withHandle { handle in
       try label.withCString { try check(lattice_node_remove_label(handle, node, $0)) }
@@ -277,6 +312,10 @@ public final class Transaction {
   }
 
   /// Returns the labels assigned to `node`.
+  ///
+  /// The native API returns them as one comma-joined string, so this splits on
+  /// commas. ``addLabel(_:to:)`` and ``createNode(label:)`` refuse a label
+  /// containing one, which is what keeps the split faithful.
   public func labels(of node: NodeID) throws -> [String] {
     try withHandle { handle in
       var string: UnsafeMutablePointer<CChar>?
@@ -299,6 +338,11 @@ public final class Transaction {
     guard let handle else { return }
     self.handle = nil
     _ = lattice_rollback(handle)
+  }
+
+  /// Refuses a label a node's comma-joined label string could not carry.
+  private func validate(_ label: String) throws {
+    guard !label.contains(",") else { throw LabelError.commaInLabel(label) }
   }
 
   func withHandle<T>(_ body: (OpaquePointer) throws -> T) throws -> T {

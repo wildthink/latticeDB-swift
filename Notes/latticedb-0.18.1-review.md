@@ -671,14 +671,20 @@ added is now `utf8.count` at the call site.
 
 ### 4.3 Smaller items
 
-- `Transaction.labels(of:)` (`LatticeDB.swift:208`) splits the native labels
-  string on `,`, so a label containing a comma round-trips wrong. The native API
-  returns one comma-joined string, so this needs either a rejection of commas in
-  labels at write time or a documented restriction.
-- `scalar()` in the bridge (`lattice_bridge.c:54`) calls `strlen(string)` for
-  `LATTICE_VALUE_STRING` without a NULL check. Swift never passes NULL with
-  type 4 today, so it is latent, not live — but the header explicitly allows a
-  NULL string pointer when the length is zero, and a guard is one line.
+- ~~`Transaction.labels(of:)` (`LatticeDB.swift:208`) splits the native labels
+  string on `,`, so a label containing a comma round-trips wrong.~~ **Fixed**
+  by rejecting it at the write. Confirmed first: a node created with
+  `"Odd,Label"` stores the label intact — `nodeIDs(label: "Odd,Label")` finds
+  it — and only `labels(of:)` lies, reporting `["Odd", "Label"]`. Since the
+  native string carries no escaping, nothing can recover the label on the way
+  back, so `createNode(label:)` and `addLabel(_:to:)` now throw
+  `LabelError.commaInLabel`. `removeLabel(_:from:)` deliberately does **not**
+  validate, so a label written by an earlier release stays removable. The
+  restriction is documented on `labels(of:)` and on `NodeSnapshot`, which splits
+  the same way.
+- ~~`scalar()` in the bridge (`lattice_bridge.c:54`) calls `strlen(string)` for
+  `LATTICE_VALUE_STRING` without a NULL check.~~ **Fixed**: `string ?
+  strlen(string) : 0`, with the header's rule in a comment beside it.
 - ~~`withCStringPointers` (`Queries.swift:182`) builds its pointer array by
   recursive closure nesting, one level per parameter.~~ **Fixed** with §4.1:
   the function is deleted, and bound strings live in one flat store.
