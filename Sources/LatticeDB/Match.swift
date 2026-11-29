@@ -13,9 +13,9 @@ extension Database {
   ///
   /// The query runs in its own read-only transaction, so it does not observe
   /// uncommitted writes of an enclosing ``Database/write(_:)`` block. Queries
-  /// that write are rejected by the native bridge.
+  /// that write are refused before they run.
   public func match(_ cypher: Cypher) throws -> [Row] {
-    try parseRows(matchJSON(cypher.validated().text, parameters: cypher.parameters))
+    try match(cypher.validated().text, parameters: cypher.parameters)
   }
 
   /// Runs a read-only native query and decodes each row.
@@ -29,12 +29,7 @@ extension Database {
   ///   "MATCH (p:Person) RETURN p.name AS name, p.age AS age", as: Person.self)
   /// ```
   public func match<T: Decodable>(_ cypher: Cypher, as type: T.Type) throws -> [T] {
-    let json = try matchJSON(cypher.validated().text, parameters: cypher.parameters)
-    do {
-      return try JSONDecoder().decode([T].self, from: Data(json.utf8))
-    } catch {
-      throw QueryError.malformedResult("\(error)")
-    }
+    try decodeRows(match(cypher), as: type)
   }
 
   /// Runs a query and returns its first row, or `nil` when it matched nothing.
@@ -127,25 +122,25 @@ extension Transaction {
   /// Unlike ``Database/matchJSON(_:parameters:)`` this observes writes made
   /// earlier in the same transaction. Queries that write are still rejected.
   public func matchJSON(_ cypher: String, parameters: [String: Value] = [:]) throws -> String {
+    try match(cypher, parameters: parameters).jsonText
+  }
+
+  /// Runs a read-only native query inside this transaction and returns its rows.
+  func match(_ cypher: String, parameters: [String: Value] = [:]) throws -> [Row] {
     try withHandle { handle in
-      try executeMatchJSON(
+      try executeMatch(
         database: database, transaction: handle, cypher: cypher, parameters: parameters)
     }
   }
 
   /// Runs a read-only native query inside this transaction and returns its rows.
   public func match(_ cypher: Cypher) throws -> [Row] {
-    try parseRows(matchJSON(cypher.validated().text, parameters: cypher.parameters))
+    try match(cypher.validated().text, parameters: cypher.parameters)
   }
 
   /// Runs a read-only native query inside this transaction and decodes each row.
   public func match<T: Decodable>(_ cypher: Cypher, as type: T.Type) throws -> [T] {
-    let json = try matchJSON(cypher.validated().text, parameters: cypher.parameters)
-    do {
-      return try JSONDecoder().decode([T].self, from: Data(json.utf8))
-    } catch {
-      throw QueryError.malformedResult("\(error)")
-    }
+    try decodeRows(match(cypher), as: type)
   }
 
   /// Returns a node property as a stored scalar.
@@ -307,5 +302,16 @@ func withScalarArguments<T>(
   case .integer(let value): return body(2, value, 0, false, nil)
   case .double(let value): return body(3, 0, value, false, nil)
   case .string(let value): return value.withCString { body(4, 0, 0, false, $0) }
+  }
+}
+
+/// Decodes rows into `T`, reporting a decoding failure as a query error.
+func decodeRows<T: Decodable>(_ rows: [Row], as type: T.Type) throws -> [T] {
+  do {
+    return try rows.map { try $0.decode(T.self) }
+  } catch let error as QueryError {
+    throw error
+  } catch {
+    throw QueryError.malformedResult("\(error)")
   }
 }

@@ -104,8 +104,11 @@ public enum JSONValue: Sendable, Equatable, Codable {
 
   /// The stored scalar this value represents, or `nil` for arrays and objects.
   ///
-  /// The native engine prints whole doubles without a fractional part, so a
-  /// stored `2.0` arrives as ``integer(_:)``. `Double` accepts both kinds.
+  /// A query result comes from the native cursor, which reports the kind the
+  /// engine holds, so a stored `2.0` arrives as ``double(_:)`` and not as the
+  /// ``integer(_:)`` it used to when results were rendered to JSON text first.
+  /// A value parsed from JSON still cannot tell the two apart. `Double` and
+  /// `Int` both accept a whole number either way.
   public var scalar: Value? {
     switch self {
     case .null: .null
@@ -170,13 +173,32 @@ public struct Row: Sendable, Equatable {
   /// The row's columns.
   public let columns: [String: JSONValue]
 
-  /// Creates a row from decoded columns.
-  public init(columns: [String: JSONValue]) { self.columns = columns }
+  /// The engine's column order, or `nil` for a row built from JSON.
+  let order: [String]?
 
-  /// The column names, sorted.
+  /// Creates a row from decoded columns.
   ///
-  /// JSON objects carry no order, so the engine's column order is not preserved.
-  public var columnNames: [String] { columns.keys.sorted() }
+  /// A row made this way has no column order: a JSON object carries none.
+  public init(columns: [String: JSONValue]) {
+    self.columns = columns
+    self.order = nil
+  }
+
+  /// Creates a row from columns the engine returned in `order`.
+  init(columns: [String: JSONValue], order: [String]) {
+    self.columns = columns
+    self.order = order
+  }
+
+  /// The column names, in the order the query returned them.
+  ///
+  /// A row parsed from JSON has no order to report — a JSON object carries
+  /// none — and its names come back sorted.
+  public var columnNames: [String] { order ?? columns.keys.sorted() }
+
+  /// Two rows are equal when they hold the same columns, whatever order each
+  /// one knows them in.
+  public static func == (lhs: Row, rhs: Row) -> Bool { lhs.columns == rhs.columns }
 
   /// Returns a column's scalar, or `nil` when it is absent or not a scalar.
   public subscript(column: String) -> Value? { columns[column]?.scalar }
@@ -203,14 +225,16 @@ public struct Row: Sendable, Equatable {
   }
 
   /// Decodes a column into a `Decodable` type.
+  ///
+  /// The column is read in place: nothing is serialized on the way.
   public func decode<T: Decodable>(_ type: T.Type, column: String) throws -> T {
     guard let json = columns[column] else { throw QueryError.missingColumn(column) }
-    return try JSONDecoder().decode(T.self, from: JSONEncoder().encode(json))
+    return try JSONValueDecoding.decode(T.self, from: json)
   }
 
   /// Decodes the whole row into a `Decodable` type.
   public func decode<T: Decodable>(_ type: T.Type) throws -> T {
-    try JSONDecoder().decode(T.self, from: JSONEncoder().encode(JSONValue.object(columns)))
+    try JSONValueDecoding.decode(T.self, from: .object(columns))
   }
 
   /// Returns a column holding a node.

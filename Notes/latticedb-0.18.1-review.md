@@ -1,11 +1,12 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1, §3.1 and §3.3 are **fixed** (see the note under
-each). Everything else is still open, plus one new item raised under §3.3.
+**Status:** §1.1, §1.2, §2.1, §3.1, §3.3 and §4.1 are **fixed** (see the note
+under each), and §4.1 took one bullet of §4.3 with it. Everything else is still
+open, plus one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 72/72 and 155/155 green,
+caused by the version bump. **After the fixes:** 84/84 and 155/155 green,
 `swift build` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
@@ -330,7 +331,7 @@ cursor rework in §4.1.
 These are not caused by 0.18.1, but they are the largest things in the stack and
 worth deciding on while the bridge is being touched anyway.
 
-### 4.1 Every query result is serialized to JSON text and re-parsed — twice
+### 4.1 Every query result is serialized to JSON text and re-parsed — twice — FIXED
 
 The native result API is a cursor: `lattice_result_next`,
 `lattice_result_column_name`, `lattice_result_get`. The bridge does not use it
@@ -355,6 +356,66 @@ in order of payoff:
    removes the whole-result-set buffering (today a query materializes every row
    as text before Swift sees the first one), and is the only way `BYTES`,
    `VECTOR`, `LIST` and `MAP` columns become reachable.
+
+**Fixed, both steps — and the cursor needed no new C at all.** The proposal
+above was to add `lattice_bridge_result_*` forwarders. That turned out to be
+unnecessary: `lattice_value` is a fully defined C struct and
+`lattice_result_next` / `_column_count` / `_column_name` / `_get` are plain
+functions, so Swift drives the cursor directly, exactly as it now does for the
+open options in §3.1. This was verified against the live library before any code
+was written.
+
+What happened:
+
+1. **The re-encode is gone.** `Sources/LatticeDB/JSONValueDecoding.swift` is a
+   `Decoder` over a ``JSONValue`` tree, so `Row.decode` reads the tree in place
+   instead of running it through `JSONEncoder` and back. `match(_:as:)` on both
+   `Database` and `Transaction` now decodes rows rather than re-parsing the
+   whole result as `[T]` from `Data`.
+2. **Rows come from the cursor.** `Sources/LatticeDB/ResultCursor.swift` holds
+   `executeMatch`, which prepares, binds, executes and walks the rows, mapping
+   each `lattice_value` straight to ``JSONValue``. `executeMatchJSON` is gone,
+   and with it 131 lines of `lattice_bridge.c` and 35 of its header:
+   `match_json_common`, the three `lattice_bridge_match_json*` entry points,
+   `capture_query_error`, and the `lattice_bridge_query_error` and
+   `lattice_bridge_parameter` structs. Diagnostics are now read off the query
+   handle in Swift, so nothing is `strdup`ed across the boundary and no caller
+   has to free them.
+
+So a value now crosses native → `JSONValue` → `T`. JSON text is on the path
+only for `matchJSON`, which asks for it: `RowJSON.swift` renders `[Row]` to
+text, once, for the callers that want a string.
+
+Three things this changed that are worth knowing:
+
+- **Column order is preserved.** The cursor reports the engine's own order, so
+  `Row.columnNames` now returns it. A row parsed from JSON still has no order
+  and reports its names sorted, as the old doc comment said of every row. Row
+  equality is by columns only, so rows from the two sources still compare equal.
+- **A stored double stays a double.** Rendering to text printed `2.0` as `"2"`,
+  which came back as ``JSONValue/integer(_:)``; the cursor reports the kind the
+  engine holds. Because callers did rely on reading such a column as `Int`,
+  `Int` and `Int64`'s `ValueRepresentable` conformances now accept a whole
+  stored double, mirroring what `Double` already did for stored integers.
+- **`LIST` and `MAP` columns are reachable**, as this item predicted: they
+  arrive as ``JSONValue/array(_:)`` and ``JSONValue/object(_:)``. That unblocks
+  the `MAP` metadata bullet in §4.3. `BYTES` and `VECTOR` arrive as arrays of
+  numbers, which is what the hand-written JSON always made of them; a float
+  vector goes through the `Float`'s own shortest spelling, so a stored `0.6`
+  still reads `0.6` and not the `0.6000000238418579` an exact widening gives.
+
+Also deleted: `withCStringPointers`, the recursive closure nesting flagged in
+§4.3. Bound strings now live in one flat store that frees them when the query
+is done, which is what that bullet asked for.
+
+**Still hand-written JSON in the bridge:** `json_string` and `json_value`
+remain, because `lattice_bridge_node_property_json` and
+`lattice_bridge_edges_json` still render text. Those are separate entry points
+with their own Swift callers (`nodePropertyJSON`, `edgesJSON`); moving them off
+JSON is its own item, not part of the query path.
+
+**Not changed:** a writing query is still refused on this path rather than run
+in a borrowed write transaction. That remains the open item raised under §3.3.
 
 ### 4.2 Half the bridge is pass-through
 
@@ -388,17 +449,17 @@ function (today every addition needs a header line, a C line, and a Swift line).
   `LATTICE_VALUE_STRING` without a NULL check. Swift never passes NULL with
   type 4 today, so it is latent, not live — but the header explicitly allows a
   NULL string pointer when the length is zero, and a guard is one line.
-- `withCStringPointers` (`Queries.swift:182`) builds its pointer array by
-  recursive closure nesting, one level per parameter. It works, but a
-  `withUnsafeTemporaryAllocation` over pre-flattened buffers is both flatter and
-  cheaper for a query with many parameters.
+- ~~`withCStringPointers` (`Queries.swift:182`) builds its pointer array by
+  recursive closure nesting, one level per parameter.~~ **Fixed** with §4.1:
+  the function is deleted, and bound strings live in one flat store.
 - Evidence metadata is stored as N prefix-named scalar properties plus a
   `metadataKeys` sentinel string (`Ingest.swift:400-407`), because the native API
   cannot enumerate properties by prefix. It still cannot — but
   `LATTICE_VALUE_MAP` exists and would hold the whole dictionary in one property,
   deleting the sentinel, the prefix scheme, and the redaction loop at
-  `Forgetting.swift:303-306`. This needs 4.1's value support in the bridge
-  first.
+  `Forgetting.swift:303-306`. ~~This needs 4.1's value support in the bridge
+  first.~~ §4.1 is done, so reading a `MAP` back now works; writing one still
+  needs a native setter beyond `lattice_bridge_node_set_scalar`.
 
 ---
 
@@ -409,8 +470,10 @@ function (today every addition needs a header line, a C line, and a Swift line).
 3. ~~**3.3** (typed errors with native messages)~~ — done.
 4. ~~**3.1** (open options v5, `sync_mode` above all)~~ — done; `open` left the
    bridge.
-5. **4.1 step 1** (drop `Row`'s re-encode) — cheap, no API change.
-6. **2.2** (one header), **4.2** (collapse forwarders) — housekeeping, best done
-   together since both touch the bridge boundary.
-7. **4.1 step 2** (cursor bridge) — the big one, and the gate on `MAP`
-   metadata (4.3) and vector parameters (3.4).
+5. ~~**4.1 step 1** (drop `Row`'s re-encode)~~ — done.
+6. ~~**4.1 step 2** (cursor bridge)~~ — done, and it needed no new C, so it was
+   a deletion rather than the rewrite this list expected. `MAP` metadata (4.3)
+   and vector parameters (3.4) are now unblocked.
+7. **2.2** (one header), **4.2** (collapse forwarders) — housekeeping, best done
+   together since both touch the bridge boundary. §4.2 is smaller than it was:
+   the query entry points are gone.

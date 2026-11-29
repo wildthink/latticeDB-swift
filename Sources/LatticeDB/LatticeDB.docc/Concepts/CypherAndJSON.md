@@ -17,11 +17,12 @@ Queries that can write are rejected. Mutations go through
 ``Database/write(_:)``, the ``Transaction`` methods, and ``GraphPlan``; see
 <doc:DeclarativeGraphs>.
 
-This is the bottom layer of the reading stack, and it stays exactly as it is.
-Above it, `Database.match(_:)` returns decoded ``Row`` values from a ``Cypher``
+JSON is a rendering, not the path a result takes: rows are read from the native
+result cursor, and this method serializes them for callers that want text.
+``Database/match(_:)`` returns the ``Row`` values directly from a ``Cypher``
 query that binds its own parameters, and ``Query`` builds the query from typed
-keys. Reach for this one when you want the raw JSON. <doc:QueryingAndUpdating>
-covers the layers above.
+keys. Reach for this one when you want the raw JSON — it is the only method
+that costs a serialization. <doc:QueryingAndUpdating> covers the layers above.
 
 ## Cypher in five patterns
 

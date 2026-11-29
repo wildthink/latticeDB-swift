@@ -85,10 +85,10 @@ extension Bool: ValueRepresentable {
 
 extension Int: ValueRepresentable {
   public static var valueKind: ValueKind { .integer }
+  /// Accepts a stored integer, and a stored double that is a whole number in
+  /// range — the mirror of ``Swift/Double/init(latticeValue:)``.
   public init?(latticeValue: Value) {
-    guard case .integer(let value) = latticeValue, let converted = Int(exactly: value) else {
-      return nil
-    }
+    guard let converted = Int(wholeNumber: latticeValue) else { return nil }
     self = converted
   }
   public var latticeValue: Value { .integer(Int64(self)) }
@@ -96,11 +96,28 @@ extension Int: ValueRepresentable {
 
 extension Int64: ValueRepresentable {
   public static var valueKind: ValueKind { .integer }
+  /// Accepts a stored integer, and a stored double that is a whole number in
+  /// range.
   public init?(latticeValue: Value) {
-    guard case .integer(let value) = latticeValue else { return nil }
-    self = value
+    guard let converted = Int64(wholeNumber: latticeValue) else { return nil }
+    self = converted
   }
   public var latticeValue: Value { .integer(self) }
+}
+
+extension BinaryInteger {
+  /// This integer from a stored scalar that holds a whole number.
+  ///
+  /// A query result reports the kind the engine holds, so a stored `2.0`
+  /// arrives as ``Value/double(_:)``. Reading it as an integer is still the
+  /// right thing; a number with a fractional part is not.
+  fileprivate init?(wholeNumber value: Value) {
+    switch value {
+    case .integer(let value): self.init(exactly: value)
+    case .double(let value) where value.rounded() == value: self.init(exactly: value)
+    default: return nil
+    }
+  }
 }
 
 extension Double: ValueRepresentable {
