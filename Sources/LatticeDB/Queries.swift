@@ -98,6 +98,12 @@ extension Transaction {
   }
 
   /// Returns a node property's scalar value encoded as JSON.
+  ///
+  /// - Throws: ``LatticeError/Code/notFound`` when the node has no such
+  ///   property. This is the one read path that reports an absent property as
+  ///   absent: ``propertyValue(_:ofNode:)`` reports it as ``Value/null``,
+  ///   which is also what a property written as null becomes — nothing is
+  ///   stored as null.
   public func nodePropertyJSON(_ key: String, of node: NodeID) throws -> String {
     try withHandle { handle in
       var output: UnsafeMutablePointer<CChar>?

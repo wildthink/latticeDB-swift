@@ -247,11 +247,18 @@ public final class Transaction {
   }
 
   /// Sets a scalar property on a node.
+  ///
+  /// ``Value/null`` removes the property rather than storing a null, as
+  /// Cypher's `SET n.x = null` does — nothing is ever stored as null, and
+  /// ``removeProperty(_:fromNode:)`` says so at the call site.
   public func setProperty(_ key: String, onNode node: NodeID, to value: Value) throws {
     try setScalar(key, id: node, value: value, setter: lattice_bridge_node_set_scalar)
   }
 
   /// Sets a scalar property on an edge.
+  ///
+  /// ``Value/null`` removes the property, as it does for
+  /// ``setProperty(_:onNode:to:)-(_,_,Value)``.
   public func setProperty(_ key: String, onEdge edge: EdgeID, to value: Value) throws {
     try setScalar(key, id: edge, value: value, setter: lattice_bridge_edge_set_scalar)
   }

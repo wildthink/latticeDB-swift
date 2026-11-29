@@ -87,7 +87,9 @@ extension Database {
   ///   - minInterval: Wait at least this long after the last automatic
   ///     checkpoint, rounded down to milliseconds. `.zero` sets no minimum.
   public func setAutoCheckpoint(maxWALFrames: UInt64, minInterval: Duration = .zero) throws {
-    try check(lattice_set_auto_checkpoint(handle, maxWALFrames, UInt64(clamping: minInterval.milliseconds)))
+    try check(
+      lattice_set_auto_checkpoint(
+        handle, maxWALFrames, UInt64(clamping: minInterval.milliseconds)))
   }
 
   /// What the changefeed currently holds.

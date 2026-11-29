@@ -44,6 +44,27 @@ let schema = GraphSchema(
 - `allowsNull` — a present ``Value/null`` satisfies the rule regardless of
   `kind`. Default `false`, so a nullable property must opt in.
 
+### What a schema validates, and what it cannot
+
+A schema validates the dictionary you hand it. Since native 0.18.1 that is not
+the same as the entity the dictionary writes: writing ``Value/null`` *removes* a
+property rather than storing a null, and nothing is ever stored as null. In the
+example above, `retiredOn` set to `.null` passes validation and then produces a
+node with no `retiredOn` at all.
+
+Two consequences worth holding on to:
+
+- A schema cannot re-check a node it created. A property declared `required`
+  and passed as null is not there to be found afterwards.
+- Nothing in this package distinguishes "present but null" from "absent",
+  because the engine no longer does.
+  ``Transaction/propertyValue(_:ofNode:)`` reports both as ``Value/null``, and
+  ``Transaction/removeProperty(_:fromNode:)`` is the spelling that says what a
+  null write means.
+
+Read `allowsNull` as "the caller may pass null here, meaning leave it unset" —
+which is what the rule can enforce — rather than as a claim about stored data.
+
 `allowsAdditionalProperties` is the open/closed switch. Left at its default
 `true`, undeclared properties pass through untouched — useful while a model is
 still moving. Set to `false` to reject anything not listed, which is what turns

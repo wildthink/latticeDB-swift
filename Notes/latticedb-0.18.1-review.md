@@ -1,13 +1,13 @@
 # Review: simplify and optimize against native LatticeDB 0.18.1
 
-**Status:** §1.1, §1.2, §2.1, §2.2, §3.1, §3.2, §3.3, §3.4, §4.1 and §4.2 are
-**fixed** (see the note under each), and §4.1 took one bullet of §4.3 with it.
-§3.4's first bullet was **measured and dropped** rather than built. Still open:
-§1.3, the rest of §4.3, and one new item raised under §3.3.
+**Status:** §1.1, §1.2, §1.3, §2.1, §2.2, §3.1, §3.2, §3.3, §3.4, §4.1 and
+§4.2 are **fixed** (see the note under each), and §4.1 took one bullet of §4.3
+with it. §3.4's first bullet was **measured and dropped** rather than built.
+Still open: the rest of §4.3, and one new item raised under §3.3.
 
 **Test baseline when this review was written:** `swift test` —
 `LatticeDBTests` 61/61 pass; `LatticeMemoryTests` 151/153, two failures, both
-caused by the version bump. **After the fixes:** 99/99 and 155/155 green,
+caused by the version bump. **After the fixes:** 105/105 and 155/155 green,
 `swift build` and `make docs` clean.
 
 The header grew 435 lines going 0.16.0 → 0.18.1. Two of those changes are
@@ -99,7 +99,7 @@ recall change from 0.16.0 that nothing in this package chose. If the lexical lan
 should favor recall, `fullTextQuery(for:)` is now the one place to build the
 disjunction.
 
-### 1.3 Writing `.null` no longer stores a null — it removes the property
+### 1.3 Writing `.null` no longer stores a null — it removes the property — FIXED
 
 0.18.1: "A `LATTICE_VALUE_NULL` value removes the property … no property is ever
 stored as null. (Up to 0.18.0 it stored the null.)" This package writes `.null`
@@ -112,6 +112,60 @@ What to check rather than assume: `Schema.swift:193` (`actual == .null &&
 rule.allowsNull`) and anything that distinguishes "present but null" from
 "absent". There is no longer any such distinction. If the schema layer relies on
 it, that rule is now unenforceable and should be stated as such.
+
+**Checked.** The sentence above is half right, and the half that is wrong
+matters.
+
+*Present-null versus absent* is indeed gone: nothing is stored as null, so a
+property written as null and one never written are the same thing. But
+*present versus absent* is still observable, and the two Swift read paths
+disagree about it — `Transaction.nodePropertyJSON(_:of:)` throws `notFound`
+where `Transaction.propertyValue(_:ofNode:)` maps `NOT_FOUND` to `.null`. In
+Cypher, `WHERE p.role IS NULL` matches the node whose property was removed. Both
+behaviours are now documented where a caller meets them, rather than left to be
+rediscovered; `propertyValue`'s conflation is deliberate and stays, since
+changing it would break every caller that reads an optional property.
+
+*The schema layer does not rely on the distinction*, so no rule became
+unenforceable — but what a rule means narrowed, and that was undocumented.
+`allowsNull` and `required` are statements about the dictionary handed to
+validation, which can still carry a `.null` perfectly well. What is no longer
+true is the implied link between a validated dictionary and the entity it
+writes: `GraphSchema.createNode` validates `["retiredOn": .null]` against a rule
+that is both `required` and `allowsNull`, writes it, and produces a node with no
+`retiredOn` to find. **A schema cannot re-check a node it created.** That is
+stated on `PropertyRule.required`, `PropertyRule.allowsNull`, `ValueKind.null`
+(as a rule kind it now means "must be absent after the write"), `GraphSchema`
+itself, and in a new "What a schema validates, and what it cannot" section of
+<doc:ModelingWithSchema>.
+
+Deliberately *not* changed: rejecting `required` + `allowsNull` as
+contradictory. It reads that way from storage, but "you must mention this
+property, and null means leave it unset" is a legitimate thing for a schema to
+require of a caller — and `Required(_:allowsNull:)` exists to spell it. The
+contradiction is only with the stored result, which is what the documentation
+now says.
+
+**Added:** `Transaction.removeProperty(_:fromNode:)`. Nodes still have no
+`lattice_node_remove_property`, but since 0.18.1 writing `.null` *is* a removal,
+so the asymmetry with the edge method — which exists only because node removal
+was not a thing before — no longer has to be carried by the caller. It writes
+`.null` and says so at the call site, and
+`removeProperty(_:fromEdge:)`'s doc comment no longer claims nodes cannot
+remove a property.
+
+New tests in `Tests/LatticeDBTests/NullSemanticsTests.swift` (6):
+`writingNullRemovesANodeProperty` (absent through the JSON read, `.null` through
+the scalar read, and identical to a property never written),
+`removingANodePropertySaysWhatTheNullWriteMeans` (including that removing an
+absent property does not throw), `anAbsentPropertyMatchesIsNullInCypher`,
+`writingNullRemovesAnEdgePropertyAsRemoveDoes`,
+`aSchemaValidatesTheDictionaryAndNotTheStoredNode` — the one that pins the
+limitation above — and `aNullIsStillRefusedWhereTheRuleDoesNotAllowIt`.
+
+`make docs` turned up one more ambiguous link, this time pre-existing in kind:
+`setProperty(_:onNode:to:)` has a `Value` and a `PropertyKey` overload, so new
+references to it need the `-(_,_,Value)` suffix.
 
 ---
 
@@ -655,7 +709,9 @@ added is now `utf8.count` at the call site.
    which is what finally made §3.1's retention option testable.
 9. ~~**3.4** (batch insert and vector parameters)~~ — vector parameters done;
    batch insert measured, found to win nothing, and dropped.
+10. ~~**1.3** (the `.null` semantics)~~ — checked rather than assumed: no rule
+    became unenforceable, the narrowed meaning is documented, and nodes gained
+    `removeProperty`.
 
-What is left, in the order it is worth doing: **1.3** (a schema `allowsNull`
-check), the remaining **4.3** bullets, and the §3.3 item about running a writing
-query in a borrowed write transaction.
+What is left: the remaining **4.3** bullets, and the §3.3 item about running a
+writing query in a borrowed write transaction.

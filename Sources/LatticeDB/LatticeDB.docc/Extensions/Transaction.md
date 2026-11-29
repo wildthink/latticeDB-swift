@@ -61,6 +61,7 @@ modeled ``NodeType``, ``EdgeType``, and ``PropertyKey`` values described in
 - ``property(_:ofEdge:)``
 - ``propertyValue(_:ofNode:)``
 - ``propertyValue(_:ofEdge:)``
+- ``removeProperty(_:fromNode:)``
 - ``removeProperty(_:fromEdge:)``
 - ``nodePropertyJSON(_:of:)``
 

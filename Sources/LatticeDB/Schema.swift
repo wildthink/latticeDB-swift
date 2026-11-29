@@ -1,6 +1,11 @@
 /// The expected scalar kind of a property in an advisory schema.
 public enum ValueKind: String, Sendable, Equatable {
   /// A null value.
+  ///
+  /// Nothing is stored as null: writing ``Value/null`` removes the property.
+  /// So a rule declared with this kind says the property must be *absent*
+  /// after the write, which is rarely what a schema means — see
+  /// ``PropertyRule/allowsNull``.
   case null
   /// A Boolean value.
   case bool
@@ -28,9 +33,26 @@ public struct PropertyRule: Sendable, Equatable {
   public let kind: ValueKind
 
   /// Whether the property must be present in a validated property dictionary.
+  ///
+  /// This is a requirement on the dictionary handed to validation, not on the
+  /// node or edge that results from writing it: a dictionary that maps this
+  /// property to ``Value/null`` satisfies the rule and then stores nothing.
+  /// See ``allowsNull``.
   public let required: Bool
 
   /// Whether a present null value satisfies this rule.
+  ///
+  /// Since native 0.18.1 a written ``Value/null`` *removes* a property instead
+  /// of storing a null, so this rule is a statement about the write and not
+  /// about what the store ends up holding. A dictionary that passes validation
+  /// with a null produces an entity without that property, and
+  /// ``Transaction/propertyValue(_:ofNode:)`` reports a property that was
+  /// never written and one written as null identically, as ``Value/null``.
+  ///
+  /// That makes `allowsNull` useful for what it says — "the caller may pass
+  /// null here, to mean leave it unset" — and makes it unable to promise
+  /// anything about a stored entity. Nothing in this package can distinguish
+  /// "present but null" from "absent", because the engine no longer does.
   public let allowsNull: Bool
 
   /// Creates a property rule.
@@ -115,6 +137,13 @@ public enum SchemaValidationError: Error, Sendable, Equatable {
 /// A graph schema is not persisted in LatticeDB and does not impose storage
 /// constraints. Use its creation helpers when an application wants validation
 /// before creating a node or edge.
+///
+/// - Important: It validates the dictionary it is given, which since native
+///   0.18.1 is not the same as the entity that dictionary writes: a
+///   ``Value/null`` removes a property rather than storing one. So a schema
+///   cannot be used to re-check a node it created — a property it declared
+///   ``PropertyRule/required`` and the caller passed as null is simply not
+///   there to be found. See ``PropertyRule/allowsNull``.
 public struct GraphSchema: Sendable, Equatable {
   private let nodes: [String: NodeSchema]
   private let edges: [String: EdgeSchema]

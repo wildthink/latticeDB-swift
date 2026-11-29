@@ -157,7 +157,11 @@ extension Transaction {
   /// Returns a node property as a stored scalar.
   ///
   /// A property that was never set reads as ``Value/null``: the native engine
-  /// reports an absent property as not found, which is not an error here.
+  /// reports an absent property as not found, which is not an error here. So
+  /// does a property written as null, because writing null removes a property
+  /// rather than storing one. ``nodePropertyJSON(_:of:)`` is the read path
+  /// that distinguishes absent from present, by throwing
+  /// ``LatticeError/Code/notFound``.
   public func propertyValue(_ name: String, ofNode node: NodeID) throws -> Value {
     try scalarProperty(name, id: node, reader: lattice_bridge_node_property)
   }
@@ -187,10 +191,22 @@ extension Transaction {
     return V(latticeValue: value)
   }
 
+  /// Removes a property from a node.
+  ///
+  /// Removing a property the node does not have succeeds and changes nothing.
+  /// This is ``setProperty(_:onNode:to:)-(_,_,Value)`` with ``Value/null``, which the
+  /// engine treats as a removal rather than as a stored null — as Cypher's
+  /// `SET n.x = null` does. Nothing is ever stored as null, so a property that
+  /// was removed and one that was never set are the same thing afterwards, and
+  /// ``propertyValue(_:ofNode:)`` reports both as ``Value/null``.
+  public func removeProperty(_ name: String, fromNode node: NodeID) throws {
+    try setProperty(name, onNode: node, to: .null)
+  }
+
   /// Removes a property from an edge.
   ///
-  /// Nodes have no native property removal; set the property to ``Value/null``
-  /// instead.
+  /// Removing a property the edge does not have succeeds and changes nothing,
+  /// as it does for ``removeProperty(_:fromNode:)``.
   public func removeProperty(_ name: String, fromEdge edge: EdgeID) throws {
     try withHandle { handle in
       try name.withCString { try check(lattice_edge_remove_property(handle, edge, $0)) }
